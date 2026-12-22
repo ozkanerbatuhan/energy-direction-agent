@@ -54,16 +54,54 @@ class HistoryCacheTests(IsolatedAsyncioTestCase):
         with patch("os.utime", side_effect=PermissionError):
             self.assertEqual(await storage.read_history_cache(self.day), {"value": 42})
 
-    async def test_newly_written_day_survives_cleanup_and_round_trips(self):
+    def _complete_payload(self):
         directions = [
             {"date": f"{self.day}T{hour:02}:00:00", "systemDirection": "DENGE"}
             for hour in range(24)
         ]
-        payload = {
+        return {
             "realtime_generation": [1],
             "realtime_consumption": [1],
-            "finance": {"system_direction": {"items": directions}},
+            "load_estimation": {"items": [1]},
+            "dpp": {"items": [1]},
+            "finance": {
+                "system_direction": {"items": directions},
+                "yal": {"items": [1]},
+                "k_ptf": {"items": [1]},
+                "smf": {"items": [1]},
+            },
         }
+
+    async def test_newly_written_day_survives_cleanup_and_round_trips(self):
+        payload = self._complete_payload()
         await storage.write_history_cache(self.day, payload)
         storage.cleanup_old_history()
         self.assertEqual(await storage.read_history_cache(self.day), payload)
+
+    async def test_day_with_missing_dataset_is_not_cached(self):
+        for name in ("load_estimation", "dpp", "finance.yal", "finance.k_ptf", "finance.smf"):
+            with self.subTest(missing=name):
+                payload = self._complete_payload()
+                holder, _, key = name.rpartition(".")
+                (payload[holder] if holder else payload)[key] = None
+                with self.assertLogs(storage.logger, level="INFO") as logs:
+                    await storage.write_history_cache(self.day, payload)
+                self.assertFalse(self.path.exists())
+                self.assertIn(name, "\n".join(logs.output))
+
+    async def test_day_with_empty_item_list_is_not_cached(self):
+        for name in ("realtime_generation", "realtime_consumption", "load_estimation", "dpp",
+                     "finance.yal", "finance.k_ptf", "finance.smf"):
+            with self.subTest(empty=name):
+                payload = self._complete_payload()
+                holder, _, key = name.rpartition(".")
+                (payload[holder] if holder else payload)[key] = {"items": [], "page": None}
+                with self.assertLogs(storage.logger, level="WARNING") as logs:
+                    await storage.write_history_cache(self.day, payload)
+                self.assertFalse(self.path.exists())
+                self.assertIn(name, "\n".join(logs.output))
+
+    async def test_cache_written_by_older_schema_is_ignored(self):
+        wrapper = {"schema": storage.HISTORY_SCHEMA - 1, "payload": self._complete_payload()}
+        self.path.write_text(json.dumps(wrapper), encoding="utf-8")
+        self.assertIsNone(await storage.read_history_cache(self.day))
