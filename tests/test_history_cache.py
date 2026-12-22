@@ -89,6 +89,18 @@ class HistoryCacheTests(IsolatedAsyncioTestCase):
                 self.assertFalse(self.path.exists())
                 self.assertIn(name, "\n".join(logs.output))
 
+    async def test_day_with_empty_item_list_is_not_cached(self):
+        for name in ("realtime_generation", "realtime_consumption", "load_estimation", "dpp",
+                     "finance.yal", "finance.k_ptf", "finance.smf"):
+            with self.subTest(empty=name):
+                payload = self._complete_payload()
+                holder, _, key = name.rpartition(".")
+                (payload[holder] if holder else payload)[key] = {"items": [], "page": None}
+                with self.assertLogs(storage.logger, level="WARNING") as logs:
+                    await storage.write_history_cache(self.day, payload)
+                self.assertFalse(self.path.exists())
+                self.assertIn(name, "\n".join(logs.output))
+
     async def test_cache_written_by_older_schema_is_ignored(self):
         wrapper = {"schema": storage.HISTORY_SCHEMA - 1, "payload": self._complete_payload()}
         self.path.write_text(json.dumps(wrapper), encoding="utf-8")

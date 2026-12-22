@@ -22,6 +22,8 @@ HISTORY_SCHEMA = 3
 # Data sets that must be present before a past day may be cached: the model inputs plus `yal`
 # (the real net value). A day cached without them would look like 24 hours of forecast forever.
 _REQUIRED_DATASETS = (
+    ("realtime_generation",),
+    ("realtime_consumption",),
     ("load_estimation",),
     ("dpp",),
     ("finance", "yal"),
@@ -31,12 +33,17 @@ _REQUIRED_DATASETS = (
 
 
 def _missing_datasets(raw_data: dict) -> list[str]:
-    """Names of required data sets that are missing or empty, e.g. 'finance.yal'."""
+    """Names of required data sets that are missing or empty, e.g. 'finance.yal'.
+
+    EPİAŞ can also answer with an empty list ({"items": []}); that counts as missing.
+    """
     missing = []
     for path in _REQUIRED_DATASETS:
         value = raw_data
         for key in path:
             value = value.get(key) if isinstance(value, dict) else None
+        if isinstance(value, dict) and "items" in value:
+            value = value["items"]
         if not value:
             missing.append(".".join(path))
     return missing
