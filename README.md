@@ -2,7 +2,7 @@
 
 > **Live Demo:** [https://energy-direction-agent.vercel.app](https://energy-direction-agent.vercel.app)
 
-An AI-powered forecasting dashboard that predicts whether the Turkish electricity grid will be in **deficit (AÇIK)** or **surplus (FAZLA)** for every hour of the day — by analyzing historical patterns, real-time momentum, and active grid outages sourced directly from [EPİAŞ](https://seffaflik.epias.com.tr/) (the Turkish Electricity Market Transparency Platform).
+An AI-powered forecasting dashboard that predicts whether the Turkish electricity grid will be in **deficit (AÇIK)** or **surplus (FAZLA)** for every hour of the day, using day-ahead prices, production plans and the last published balancing instructions from [EPİAŞ](https://seffaflik.epias.com.tr/) (the Turkish Electricity Market Transparency Platform).
 
 ---
 
@@ -74,7 +74,7 @@ information only. Distribution outages lower consumption, so they are not a defi
 ### Agent Forecast Tab
 - **24-hour bar chart** — realized hours show actual values; future hours show AI forecasts
 - **Forecast accuracy tracking** — for past hours: predicted vs. actual vs. error margin
-- **Structured reasoning** — each hour displays 3-line breakdown: `Tarihsel`, `Momentum`, `Arıza` contributions in MW
+- **Reasoning per hour**: the deficit probability, how many hours ahead it was computed, and the average of the same hour over the last days
 
 ### Raw EPİAŞ Plan Tab
 - **LEP vs DPP chart** — plots the raw market plan delta (Load Estimation Plan minus Day-Ahead Production Plan) without any AI layer
@@ -97,6 +97,10 @@ information only. Distribution outages lower consumption, so they are not a defi
 | `dpp` (KKGÜP) | Day-ahead confirmed production plan |
 | `planned-outages` | Scheduled grid maintenance |
 | `unplanned-outages` | Emergency / fault outages |
+| `mcp` (PTF) | Day-ahead market clearing price |
+| `system-marginal-price` (SMF) | Price in the balancing market |
+| `order-summary-up` / `order-summary-down` (YAL / YAT) | Balancing instructions, the target of the forecast |
+| `system-direction` | Published direction of the grid |
 
 ---
 
@@ -104,9 +108,9 @@ information only. Distribution outages lower consumption, so they are not a defi
 
 | Layer | Technology |
 |-------|-----------|
-| Frontend | Next.js 15 (App Router), Recharts, Tailwind CSS, Lucide Icons |
+| Frontend | Next.js 16 (App Router), Recharts, Tailwind CSS, Lucide Icons |
 | Backend | FastAPI, Uvicorn, APScheduler |
-| Data Cache | Local JSON file store with LRU-style TTL (3-day sliding window) |
+| Data Cache | Local JSON files; past dates are deleted 3 days after they were last used |
 | Deployment | Vercel (frontend) + Render (backend) |
 | Auth | EPİAŞ credentials via environment variables |
 
@@ -136,7 +140,16 @@ npm install
 npm run dev
 ```
 
-The frontend will run at `http://localhost:3000` and connect to the backend at `http://localhost:8000`.
+The frontend runs at `http://localhost:3000`. It currently always talks to the hosted backend, because the address is fixed in `page.tsx` ([#1](https://github.com/ozkanerbatuhan/energy-direction-agent/issues/1)).
+
+### Tests
+
+```bash
+pip install pytest
+python -m pytest -q
+```
+
+The tests need no EPİAŞ account and no network.
 
 ---
 
@@ -156,6 +169,8 @@ energy-direction-agent/
 ├── app/                    # FastAPI backend
 │   ├── main.py             # API routes
 │   ├── engine.py           # Forecasting algorithm
+│   ├── model.py            # Logistic regression (weights in model.json)
+│   ├── auth.py             # EPİAŞ login ticket
 │   ├── fetcher.py          # EPİAŞ API client
 │   ├── storage.py          # JSON cache layer
 │   ├── scheduler.py        # Background data refresh
@@ -164,12 +179,20 @@ energy-direction-agent/
 │   └── app/
 │       ├── page.tsx        # Main dashboard
 │       └── layout.tsx      # App layout & metadata
+├── scripts/                # Model training
+├── tests/                  # pytest
 ├── data/                   # Cached EPİAŞ data (auto-managed)
 └── requirements.txt
 ```
 
 ---
 
+## 🤝 Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Open tasks are in the [issues](https://github.com/ozkanerbatuhan/energy-direction-agent/issues).
+
+---
+
 ## 📄 License
 
-MIT
+MIT, see [LICENSE](LICENSE).
