@@ -23,6 +23,31 @@ logger = logging.getLogger(__name__)
 # Modül seviyesinde scheduler nesnesi
 scheduler = AsyncIOScheduler()
 
+# Alanlar olmadan tahmin anlamsız; bunlar eksikse eski veri korunur.
+REQUIRED_FIELDS = ("realtime_consumption",)
+
+
+def _keep_previous_values(raw_data: dict, previous: dict | None) -> list[str]:
+    """Fill fields that came back empty from the previous fetch of the same
+    date range, so a partial outage does not erase good values with None.
+    Returns the names of the fields kept from the previous fetch."""
+    if not previous or previous.get("date_range") != raw_data.get("date_range"):
+        return []
+    stale = []
+    for key, value in raw_data.items():
+        if key in ("fetched_at", "date_range"):
+            continue
+        old = previous.get(key)
+        if value is None and old is not None:
+            raw_data[key] = old
+            stale.append(key)
+        elif isinstance(value, dict) and isinstance(old, dict):
+            for sub_key, sub_value in value.items():
+                if sub_value is None and old.get(sub_key) is not None:
+                    value[sub_key] = old[sub_key]
+                    stale.append(f"{key}.{sub_key}")
+    return stale
+
 
 async def fetch_and_process() -> None:
     """
@@ -41,12 +66,22 @@ async def fetch_and_process() -> None:
         logger.warning("Veri eksik geldi — TGT yenilenip tekrar deneniyor.")
         await refresh_tgt()
         raw_data = await fetch_all_data()
-    if not raw_data:
-        logger.warning("Veri çekilemedi — işlem atlanıyor.")
+    # Tüm istekler hata dönerse raw_data boş değildir, alanları None'dır;
+    # zorunlu alan hâlâ eksikse eski iyi veriyi ezmeden çık.
+    missing = [f for f in REQUIRED_FIELDS if not (raw_data or {}).get(f)]
+    if missing:
+        logger.warning(
+            "Zorunlu alanlar eksik (%s) — eski veri korunuyor, işlem atlanıyor.",
+            ", ".join(missing),
+        )
         return
 
     # 2 — Ham veriyi kaydet
     store = await read_data()
+    stale = _keep_previous_values(raw_data, store.get("raw_data"))
+    if stale:
+        raw_data["stale_fields"] = stale
+        logger.warning("Bazı alanlar önceki çekimden korundu: %s", ", ".join(stale))
     store["raw_data"] = raw_data
     await write_data(store)
 
