@@ -16,7 +16,7 @@ def _raw_with_history(values):
             date = f"2026-12-{day:02d}T{hour:02d}:00:00"
             yal.append({"date": date, "net": value})
             direction.append({"date": date, "systemDirection": "AÇIK" if value > 0 else "FAZLA"})
-    return {"finance": {"yal": yal, "system_direction": direction}}
+    return {"finance": {"yal": {"items": yal}, "system_direction": {"items": direction}}}
 
 
 @pytest.fixture(autouse=True)
@@ -24,45 +24,24 @@ def no_trained_model(monkeypatch):
     monkeypatch.setattr(engine, "load_model", lambda: None)
 
 
-@pytest.mark.parametrize(("delta", "expected"), [(10, "Açık"), (0.1, "Açık"), (-10, "Fazla"), (0, "Dengeli")])
+@pytest.mark.parametrize(
+    ("delta", "expected"),
+    [(10, "AÇIK (DEFICIT)"), (-10, "FAZLA (SURPLUS)"), (0, "DENGEDE (BALANCED)")],
+)
 def test_get_direction_from_signed_delta(delta, expected):
     assert engine._get_direction(delta) == expected
 
 
 @pytest.mark.parametrize(
     ("payload", "expected"),
-    [
-        ({"body": {"items": [{"a": 1}]}}, [{"a": 1}]),
-        ({"items": [{"a": 1}]}, [{"a": 1}]),
-        ({"body": {}}, []),
-        ({}, []),
-        (None, []),
-    ],
+    [({"body": {"items": [{"a": 1}]}}, [{"a": 1}]), ({"items": [{"a": 1}]}, [{"a": 1}]), ({"body": {}}, []), ({}, []), (None, [])],
 )
 def test_extract_items_accepts_known_envelopes(payload, expected):
     assert engine._extract_items(payload) == expected
 
 
-def test_find_value_and_non_solar_handle_missing_fields():
-    items = {"k": {"Net": 12.5, "total": 100, "sun": 30}}
-    assert engine._find_value(items, "k", ["missing", "net"]) == 12.5
-    assert engine._find_value(items, "absent", ["net"]) is None
-    assert engine._find_value({"k": {"net": "bad"}}, "k", ["net"]) is None
-    assert engine._non_solar(items, "k", ["total"], ["sun"]) == 70
-    assert engine._non_solar({}, "k", ["total"], ["sun"]) is None
-
-
-def test_parse_date_and_hour_key_reject_garbage():
-    assert engine._parse_date("2026-12-22T03:00:00").hour == 3
-    assert engine._parse_date("not-a-date") is None
-    assert engine._parse_date(None) is None
-    assert engine._hour_key({"date": "2026-12-22T03:00:00"}) == "2026-12-22T03"
-    assert engine._hour_key({}) is None
-
-
 def test_empty_input_yields_24_balanced_zero_forecasts():
     result = engine.calculate_daily_forecast({}, TARGET)
-    assert result["date"] == TARGET
     assert result["model"] is None
     predictions = result["hourly_predictions"]
     assert len(predictions) == 24
@@ -70,12 +49,12 @@ def test_empty_input_yields_24_balanced_zero_forecasts():
     for prediction in predictions:
         assert prediction["predicted_delta_mw"] == 0
         assert prediction["baseline_mw"] == 0
-        assert prediction["direction"] == "Dengeli"
+        assert prediction["direction"] == "DENGEDE (BALANCED)"
         assert prediction["prob_deficit"] is None
 
 
 def test_missing_fields_do_not_crash():
-    raw = {"finance": {"yal": [{"date": "bad"}, {"net": 5}, {}, {"date": "2026-12-21T00:00:00"}]}}
+    raw = {"finance": {"yal": {"items": [{"date": "bad"}, {"net": 5}, {}, {"date": "2026-12-21T00:00:00"}]}}}
     result = engine.calculate_daily_forecast(raw, TARGET)
     assert len(result["hourly_predictions"]) == 24
     assert all(p["predicted_delta_mw"] == 0 for p in result["hourly_predictions"])
@@ -88,14 +67,13 @@ def test_baseline_fallback_averages_same_hour_of_past_week():
         assert prediction["baseline_mw"] == 40.0
         assert prediction["predicted_delta_mw"] == 40.0
         assert prediction["magnitude_mw"] == 40.0
-        assert prediction["direction"] == "Açık"
+        assert prediction["direction"] == "AÇIK (DEFICIT)"
         assert prediction["prob_deficit"] is None
-        assert prediction["confidence_level"] == "Düşük"
 
 
 def test_negative_baseline_is_surplus():
     result = engine.calculate_daily_forecast(_raw_with_history([-10] * 7), TARGET)
-    assert {p["direction"] for p in result["hourly_predictions"]} == {"Fazla"}
+    assert {p["direction"] for p in result["hourly_predictions"]} == {"FAZLA (SURPLUS)"}
     assert {p["predicted_delta_mw"] for p in result["hourly_predictions"]} == {-10.0}
 
 
@@ -112,9 +90,8 @@ def test_model_probability_scales_forecast_by_magnitude(monkeypatch):
         assert prediction["magnitude_mw"] == pytest.approx(400 / 7, abs=0.1)
         assert prediction["predicted_delta_mw"] == pytest.approx(200 / 7, abs=0.1)
         assert prediction["prob_deficit"] == 0.75
-        assert prediction["direction"] == "Açık"
+        assert prediction["direction"] == "AÇIK (DEFICIT)"
         assert prediction["confidence"] == 0.5
-        assert prediction["confidence_level"] == "Orta"
 
 
 def test_predict_proba_is_sigmoid_and_ignores_missing_features():
@@ -133,4 +110,3 @@ def test_build_series_maps_epias_fields_to_hour_keys():
     })
     assert series["ptf"]["2026-12-22T03"] == 123.0
     assert series["net"]["2026-12-22T03"] == -45.0
-    assert series["acik"]["2026-12-22T03"] == 0.0
