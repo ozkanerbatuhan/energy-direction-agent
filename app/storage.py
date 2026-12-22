@@ -7,6 +7,7 @@ storage.py — data.json dosyası üzerinde okuma/yazma işlemleri.
 
 import json
 import logging
+import os
 import time
 from pathlib import Path
 
@@ -72,7 +73,7 @@ def _history_path(date_str: str) -> Path:
 async def read_history_cache(date_str: str) -> dict | None:
     """
     Belirtilen güne ait önbellek dosyasını okur.
-    Bulunursa last_accessed güncelleyerek payload'u döner.
+    Geçerli bir kayıt varsa içeriğini değiştirmeden dosya zamanını yeniler.
     """
     path = _history_path(date_str)
     if not path.exists():
@@ -81,17 +82,20 @@ async def read_history_cache(date_str: str) -> dict | None:
     try:
         text = path.read_text(encoding="utf-8")
         wrapper = json.loads(text)
-        
-        # Erişim zamanını güncelle
-        wrapper["last_accessed"] = time.time()
-        path.write_text(json.dumps(wrapper, ensure_ascii=False), encoding="utf-8")
-        
-        if wrapper.get("schema") != HISTORY_SCHEMA:
+        if not isinstance(wrapper, dict) or wrapper.get("schema") != HISTORY_SCHEMA:
             return None
-        return wrapper.get("payload")
-    except (json.JSONDecodeError, OSError) as exc:
+        payload = wrapper.get("payload")
+        if payload is None:
+            return None
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
         logger.warning(f"Geçmiş önbellek ({date_str}) okunamadı: {exc}")
         return None
+
+    try:
+        os.utime(path)
+    except OSError as exc:
+        logger.warning("Önbellek zamanı güncellenemedi (%s): %s", date_str, exc)
+    return payload
 
 async def write_history_cache(date_str: str, raw_data: dict) -> None:
     """
@@ -104,7 +108,7 @@ async def write_history_cache(date_str: str, raw_data: dict) -> None:
         return
 
     # EPİAŞ dengeleme verisini saatler sonra yayınlıyor; gün tamamlanmadan önbelleğe alınırsa
-    # eksik hâli kalıcı olur (her okuma last_accessed'i yenilediği için hiç silinmez).
+    # eksik hâli kalıcı olur (her okuma dosya zamanını yenilediği için hiç silinmez).
     directions = ((raw_data.get("finance") or {}).get("system_direction") or {}).get("items") or []
     published = {i.get("date", "")[:13] for i in directions
                  if i.get("systemDirection") and i.get("date", "").startswith(date_str)}
@@ -115,7 +119,6 @@ async def write_history_cache(date_str: str, raw_data: dict) -> None:
     path = _history_path(date_str)
     wrapper = {
         "schema": HISTORY_SCHEMA,
-        "last_accessed": time.time(),
         "payload": raw_data
     }
     
@@ -132,7 +135,7 @@ async def write_history_cache(date_str: str, raw_data: dict) -> None:
 
 def cleanup_old_history(days: int = 3) -> None:
     """
-    Belirtilen günden daha eski 'last_accessed' süresine sahip önbellek dosyalarını siler.
+    Son okuma veya yazma zamanı belirtilen süreden eski olan dosyaları siler.
     """
     history_dir = _history_dir()
     cutoff_time = time.time() - (days * 86400)
@@ -140,18 +143,13 @@ def cleanup_old_history(days: int = 3) -> None:
     deleted_count = 0
     for file_path in history_dir.glob("history_*.json"):
         try:
-            wrapper = json.loads(file_path.read_text(encoding="utf-8"))
-            last_accessed = wrapper.get("last_accessed", 0)
-            if last_accessed < cutoff_time:
+            if file_path.stat().st_mtime < cutoff_time:
                 file_path.unlink()
                 deleted_count += 1
-        except Exception:
-            # Bozuksa direkt sil
-            try:
-                file_path.unlink()
-                deleted_count += 1
-            except:
-                pass
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.warning("Önbellek temizlenemedi (%s): %s", file_path, exc)
                 
     if deleted_count > 0:
         logger.info(f"{deleted_count} adet eski önbellek dosyası temizlendi.")
