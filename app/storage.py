@@ -16,7 +16,30 @@ from app.config import settings
 logger = logging.getLogger(__name__)
 
 # Önbellek biçimi değişince artır; eski sürümdeki dosyalar okunmaz (ör. 3 günlük pencere, eski K.PTF).
-HISTORY_SCHEMA = 2
+# 3: days cached without yal / load_estimation / dpp / k_ptf / smf are no longer trusted.
+HISTORY_SCHEMA = 3
+
+# Data sets that must be present before a past day may be cached: the model inputs plus `yal`
+# (the real net value). A day cached without them would look like 24 hours of forecast forever.
+_REQUIRED_DATASETS = (
+    ("load_estimation",),
+    ("dpp",),
+    ("finance", "yal"),
+    ("finance", "k_ptf"),
+    ("finance", "smf"),
+)
+
+
+def _missing_datasets(raw_data: dict) -> list[str]:
+    """Names of required data sets that are missing or empty, e.g. 'finance.yal'."""
+    missing = []
+    for path in _REQUIRED_DATASETS:
+        value = raw_data
+        for key in path:
+            value = value.get(key) if isinstance(value, dict) else None
+        if not value:
+            missing.append(".".join(path))
+    return missing
 
 
 def _data_path() -> Path:
@@ -114,6 +137,11 @@ async def write_history_cache(date_str: str, raw_data: dict) -> None:
                  if i.get("systemDirection") and i.get("date", "").startswith(date_str)}
     if len(published) < 24:
         logger.info(f"{date_str} henüz tamamlanmadı ({len(published)}/24 saat yön) — önbelleğe alınmıyor.")
+        return
+
+    missing = _missing_datasets(raw_data)
+    if missing:
+        logger.warning(f"{date_str}: missing data sets ({', '.join(missing)}) — not caching.")
         return
 
     path = _history_path(date_str)
