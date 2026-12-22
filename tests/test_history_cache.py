@@ -1,0 +1,69 @@
+import json
+import os
+import tempfile
+import time
+from pathlib import Path
+from unittest import IsolatedAsyncioTestCase
+from unittest.mock import patch
+
+from app import storage
+
+
+class HistoryCacheTests(IsolatedAsyncioTestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        directory = patch.object(storage, "_history_dir", return_value=Path(temp.name))
+        directory.start()
+        self.addCleanup(directory.stop)
+        self.day = "2025-04-10"
+        self.path = storage._history_path(self.day)
+
+    async def test_read_refreshes_expiry_without_rewriting_legacy_file(self):
+        old = time.time() - 7 * 86400
+        payload = {"name": "İstanbul"}
+        wrapper = {"schema": storage.HISTORY_SCHEMA, "last_accessed": old, "payload": payload}
+        original = json.dumps(wrapper, indent=2, ensure_ascii=False).encode("utf-8")
+        self.path.write_bytes(original)
+        os.utime(self.path, (old, old))
+
+        self.assertEqual(await storage.read_history_cache(self.day), payload)
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertGreater(self.path.stat().st_mtime, old)
+        storage.cleanup_old_history()
+        self.assertTrue(self.path.exists())
+
+    async def test_cleanup_expires_by_file_time_even_with_recent_last_accessed(self):
+        self.path.write_text(json.dumps({"last_accessed": time.time()}), encoding="utf-8")
+        old = time.time() - 7 * 86400
+        os.utime(self.path, (old, old))
+        storage.cleanup_old_history()
+        self.assertFalse(self.path.exists())
+
+    async def test_wrong_schema_does_not_extend_expiry(self):
+        self.path.write_text('{"schema": -1, "payload": {}}', encoding="utf-8")
+        old = time.time() - 7 * 86400
+        os.utime(self.path, (old, old))
+        self.assertIsNone(await storage.read_history_cache(self.day))
+        storage.cleanup_old_history()
+        self.assertFalse(self.path.exists())
+
+    async def test_failed_touch_still_returns_cached_data(self):
+        wrapper = {"schema": storage.HISTORY_SCHEMA, "payload": {"value": 42}}
+        self.path.write_text(json.dumps(wrapper), encoding="utf-8")
+        with patch("os.utime", side_effect=PermissionError):
+            self.assertEqual(await storage.read_history_cache(self.day), {"value": 42})
+
+    async def test_newly_written_day_survives_cleanup_and_round_trips(self):
+        directions = [
+            {"date": f"{self.day}T{hour:02}:00:00", "systemDirection": "DENGE"}
+            for hour in range(24)
+        ]
+        payload = {
+            "realtime_generation": [1],
+            "realtime_consumption": [1],
+            "finance": {"system_direction": {"items": directions}},
+        }
+        await storage.write_history_cache(self.day, payload)
+        storage.cleanup_old_history()
+        self.assertEqual(await storage.read_history_cache(self.day), payload)
