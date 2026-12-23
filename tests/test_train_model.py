@@ -11,6 +11,7 @@ pytest.importorskip("sklearn")
 from app import model  # noqa: E402
 from scripts import train_model as train  # noqa: E402
 
+
 def _history(target, *, as_of=None):
     # build fake 10-day history; swap values for hours not yet published at `as_of`
     items = defaultdict(list)
@@ -59,6 +60,7 @@ def _history(target, *, as_of=None):
 
     return model.build_series(items)
 
+
 @pytest.mark.parametrize("k", train.HORIZONS)
 def test_training_inputs_ignore_unpublished_observations(monkeypatch, k):
     target = datetime(2026, 1, 10, 12)
@@ -77,3 +79,4 @@ def test_training_inputs_ignore_unpublished_observations(monkeypatch, k):
 
     # features shouldn't leak anything published after the cutoff
     np.testing.assert_array_equal(X_dirty, X)
+    
