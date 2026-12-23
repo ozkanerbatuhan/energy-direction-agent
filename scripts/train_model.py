@@ -18,8 +18,10 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-os.chdir(ROOT)
+
+if __name__ == "__main__":
+    sys.path.insert(0, str(ROOT))
+    os.chdir(ROOT)
 
 import numpy as np  # noqa: E402
 from sklearn.linear_model import LogisticRegression  # noqa: E402
@@ -91,27 +93,8 @@ def accuracy_by_confidence(prob, y):
                         "accuracy": round(float(correct[band].mean()), 4)})
     return out
 
-
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--cache")
-    ap.add_argument("--start", default="2026-01-01")
-    a = ap.parse_args()
-
-    if a.cache and Path(a.cache).exists():
-        items = json.loads(Path(a.cache).read_text(encoding="utf-8"))
-    else:
-        items = asyncio.run(pull(date.fromisoformat(a.start), date.today()))
-        if a.cache:
-            Path(a.cache).write_text(json.dumps(items), encoding="utf-8")
-
-    S = build_series(items)
-    t0 = datetime.fromisoformat(a.start)
-    hours = [t0 + timedelta(hours=i) for i in range(int((datetime.now() - t0).total_seconds() // 3600))]
-    X, y, months = rows(S, hours)
-    print(f"rows {len(y)}, deficit share {y.mean():.3f}")
-
-    # Month-by-month walk-forward test: every month is trained only on the months before it
+def walk_forward(X, y, months):
+    # expanding window: train on past months, test on the next (skip first 4)
     uniq = sorted(set(months))
     report = []
     test_prob, test_y = [], []
@@ -131,7 +114,31 @@ def main():
     bands = accuracy_by_confidence(np.concatenate(test_prob), np.concatenate(test_y))
     for b in bands:
         print(f"confidence {b['from']:.2f}-{b['to']:.2f}: accuracy {b['accuracy']:.3f}  n={b['n']}")
+    return {
+        "monthly": report,
+        "model": round(wm, 4),
+        "net7_baseline": round(wb, 4),
+        "by_confidence": bands,
+    }
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--cache")
+    ap.add_argument("--start", default="2026-01-01")
+    a = ap.parse_args()
 
+    if a.cache and Path(a.cache).exists():
+        items = json.loads(Path(a.cache).read_text(encoding="utf-8"))
+    else:
+        items = asyncio.run(pull(date.fromisoformat(a.start), date.today()))
+        if a.cache:
+            Path(a.cache).write_text(json.dumps(items), encoding="utf-8")
+
+    S = build_series(items)
+    t0 = datetime.fromisoformat(a.start)
+    hours = [t0 + timedelta(hours=i) for i in range(int((datetime.now() - t0).total_seconds() // 3600))]
+    X, y, months = rows(S, hours)
+    print(f"rows {len(y)}, deficit share {y.mean():.3f}")
+    evaluation = walk_forward(X, y, months)
     sc, lr = fit(X, y)
     MODEL_PATH.write_text(json.dumps({
         "type": "logistic_regression",
@@ -145,8 +152,7 @@ def main():
         "scale": sc.scale_.round(6).tolist(),
         "coef": lr.coef_[0].round(6).tolist(),
         "intercept": round(float(lr.intercept_[0]), 6),
-        "walk_forward": {"monthly": report, "model": round(wm, 4), "net7_baseline": round(wb, 4),
-                         "by_confidence": bands},
+        "walk_forward": evaluation,
     }, ensure_ascii=False, indent=1), encoding="utf-8")
     print("written:", MODEL_PATH)
 
