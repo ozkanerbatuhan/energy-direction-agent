@@ -102,7 +102,10 @@ def _extract_items(response: dict | None) -> list[dict]:
 
 def _calculate_outage_mw(outages: dict | None, hour_key: str) -> float:
     """
-    Total capacity loss (MW) of the outages that are active during the given hour.
+    Average load (MW) that the outages active during the given hour cut off.
+
+    EPİAŞ reports `hourlyLoadAvg` in kW (about 0.4 per subscriber), so it is divided by 1000.
+    An outage that covers only a part of the hour counts for that part.
     """
     if not outages:
         return 0.0
@@ -111,50 +114,23 @@ def _calculate_outage_mw(outages: dict | None, hour_key: str) -> float:
         hour_start = datetime.strptime(hour_key, "%Y-%m-%dT%H").replace(tzinfo=TZ_ISTANBUL)
     except ValueError:
         return 0.0
-    hour_end = hour_start + timedelta(hours=1) - timedelta(seconds=1)
+    hour_end = hour_start + timedelta(hours=1)
 
-    total_mw = 0.0
-    all_items: list[dict] = []
-    all_items.extend(_extract_items(outages.get("planned")))
-    all_items.extend(_extract_items(outages.get("unplanned")))
-
-    for msg in all_items:
+    total_kw = 0.0
+    for outage in _extract_items(outages.get("planned")) + _extract_items(outages.get("unplanned")):
         try:
-            capacity_loss = (
-                msg.get("powerLoss")
-                or msg.get("capacityAtThatTime")
-                or msg.get("power")
-                or 0
-            )
-            capacity_loss = float(capacity_loss)
-            if capacity_loss <= 0:
+            load_kw = float(outage.get("hourlyLoadAvg") or 0)
+            if load_kw <= 0:
                 continue
-
-            start_str = (
-                msg.get("startDate")
-                or msg.get("caseStartDate")
-                or msg.get("outageStartDate")
-                or ""
-            )
-            end_str = (
-                msg.get("endDate")
-                or msg.get("caseEndDate")
-                or msg.get("outageEndDate")
-                or ""
-            )
-
-            if not start_str or not end_str:
-                continue
-
-            msg_start = datetime.fromisoformat(start_str)
-            msg_end = datetime.fromisoformat(end_str)
-
-            if msg_start <= hour_end and msg_end >= hour_start:
-                total_mw += capacity_loss
-        except (ValueError, TypeError):
+            start = datetime.fromisoformat(outage["startTime"])
+            end = datetime.fromisoformat(outage["endTime"])
+            overlap = min(end, hour_end) - max(start, hour_start)
+            if overlap > timedelta(0):
+                total_kw += load_kw * (overlap / timedelta(hours=1))
+        except (KeyError, ValueError, TypeError):
             continue
 
-    return total_mw
+    return total_kw / 1000
 
 
 def _get_direction(delta: float) -> str:
@@ -173,9 +149,9 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
     using only data that can be known k hours ahead, where k is the distance from "now" to that
     hour. Bar value:
         forecast_delta_mw = (2p - 1) × mean |net| of this hour over the last 7 days
-    The direction comes from the model, the size from the past. Month-by-month walk-forward test
-    (May-Oct 2026): 65% correct direction; the 7-day net mean gets 60%, the old physical formula
-    about 47-52%.
+    The direction comes from the model, the size from the past. The result of the month-by-month
+    walk-forward test is stored in app/model.json: about 65% correct direction, against 60% for
+    the 7-day net mean.
     """
     logger.info("Starting the direction forecast based on net instructions...")
 
@@ -278,7 +254,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
             "realized_delta_mw": round(realized, 2) if realized is not None else None,
             "realized_direction": epias_dir,
             "physical_delta_mw": round(physical, 2) if physical is not None else None,
-            "outage_mw": outage,
+            "outage_mw": round(outage, 2),
             "lep_mw": round(lep_val, 2) if lep_val is not None else None,
             "dpp_mw": round(dpp_val, 2) if dpp_val is not None else None,
             "plan_delta_mw": round(lep_val - dpp_val, 2) if lep_val is not None and dpp_val is not None else None,
@@ -296,7 +272,10 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
 
     return {
         "model": {"type": model["type"], "trained_at": model["trained_at"],
-                  "walk_forward_accuracy": model["walk_forward"]["model"]} if model else None,
+                  "walk_forward_accuracy": model["walk_forward"]["model"],
+                  "baseline_accuracy": model["walk_forward"].get("net7_baseline"),
+                  "accuracy_by_confidence": model["walk_forward"].get("by_confidence", [])} if model else None,
+        "stale_fields": raw_data.get("stale_fields", []),
         "historical_baselines_mw": {k: round(v, 2) for k, v in baselines_mw.items()},
         "hourly_predictions": hourly_predictions,
         "calculated_at": now.isoformat()

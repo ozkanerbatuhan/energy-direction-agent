@@ -32,6 +32,8 @@ from app.model import FEATURES, MODEL_PATH, build_series, features  # noqa: E402
 
 HORIZONS = [1, 2, 3, 4, 6, 8, 12, 18, 24]
 C_REG = 0.03
+# Confidence = probability of the predicted direction, always 0.5 or more
+CONFIDENCE_BANDS = [(0.5, 0.55), (0.55, 0.6), (0.6, 0.7), (0.7, 1.0)]
 PATHS = {
     "ptf": c.EPIAS_KPTF_PATH, "smf": c.EPIAS_SMF_PATH, "load_estimation": c.EPIAS_LOAD_ESTIMATION_PATH,
     "realtime_consumption": c.EPIAS_REALTIME_CONSUMPTION_PATH, "realtime_generation": c.EPIAS_REALTIME_GENERATION_PATH,
@@ -77,6 +79,19 @@ def fit(X, y):
     return sc, lr
 
 
+def accuracy_by_confidence(prob, y):
+    """How often the forecast was right, grouped by how sure the model was."""
+    confidence = np.maximum(prob, 1 - prob)
+    correct = (prob > 0.5).astype(int) == y
+    out = []
+    for low, high in CONFIDENCE_BANDS:
+        band = (confidence >= low) & ((confidence < high) | (high == 1.0))
+        if band.any():
+            out.append({"from": low, "to": high, "n": int(band.sum()),
+                        "accuracy": round(float(correct[band].mean()), 4)})
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache")
@@ -99,16 +114,23 @@ def main():
     # Month-by-month walk-forward test: every month is trained only on the months before it
     uniq = sorted(set(months))
     report = []
+    test_prob, test_y = [], []
     for m in uniq[4:]:
         tr, te = months < m, months == m
         sc, lr = fit(X[tr], y[tr])
-        acc = float((lr.predict(sc.transform(X[te])) == y[te]).mean())
+        prob = lr.predict_proba(sc.transform(X[te]))[:, 1]
+        acc = float(((prob > 0.5).astype(int) == y[te]).mean())
+        test_prob.append(prob)
+        test_y.append(y[te])
         net7 = float(((X[te][:, FEATURES.index("net7")] > 0).astype(int) == y[te]).mean())
         report.append({"month": int(m), "n": int(te.sum()), "model": round(acc, 4), "net7": round(net7, 4)})
         print(m, f"model {acc:.3f}  7d-mean {net7:.3f}  n={te.sum()}")
     wm = sum(r["model"] * r["n"] for r in report) / sum(r["n"] for r in report)
     wb = sum(r["net7"] * r["n"] for r in report) / sum(r["n"] for r in report)
     print(f"weighted: model {wm:.3f}  7d-mean {wb:.3f}")
+    bands = accuracy_by_confidence(np.concatenate(test_prob), np.concatenate(test_y))
+    for b in bands:
+        print(f"confidence {b['from']:.2f}-{b['to']:.2f}: accuracy {b['accuracy']:.3f}  n={b['n']}")
 
     sc, lr = fit(X, y)
     MODEL_PATH.write_text(json.dumps({
@@ -123,7 +145,8 @@ def main():
         "scale": sc.scale_.round(6).tolist(),
         "coef": lr.coef_[0].round(6).tolist(),
         "intercept": round(float(lr.intercept_[0]), 6),
-        "walk_forward": {"monthly": report, "model": round(wm, 4), "net7_baseline": round(wb, 4)},
+        "walk_forward": {"monthly": report, "model": round(wm, 4), "net7_baseline": round(wb, 4),
+                         "by_confidence": bands},
     }, ensure_ascii=False, indent=1), encoding="utf-8")
     print("written:", MODEL_PATH)
 

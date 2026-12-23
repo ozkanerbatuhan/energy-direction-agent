@@ -8,6 +8,7 @@ from app import engine
 from app.model import build_series, predict_proba
 
 TARGET = "2026-12-22"
+BANDS = [{"from": 0.7, "to": 1.0, "n": 100, "accuracy": 0.75}]
 
 
 def _raw_with_history(values):
@@ -45,11 +46,34 @@ def test_find_value_and_non_solar_handle_missing_fields():
     assert engine._non_solar([], "2026-12-22T03", ["total"], ["sun"]) is None
 
 
+def _outage(load_kw, start, end):
+    """An outage record with the field names EPİAŞ really sends."""
+    return {"hourlyLoadAvg": load_kw, "startTime": f"2026-12-{start}:00+03:00", "endTime": f"2026-12-{end}:00+03:00"}
+
+
 def test_outage_mw_only_counts_overlapping_active_outages():
-    outages = {"planned": {"items": [{"powerLoss": 50, "startDate": "2026-12-22T00:00:00+03:00", "endDate": "2026-12-22T23:00:00+03:00"}, {"powerLoss": 999, "startDate": "2026-12-20T00:00:00+03:00", "endDate": "2026-12-20T01:00:00+03:00"}]}}
-    assert engine._calculate_outage_mw(outages, "2026-12-22T03") == 50
+    outages = {
+        "planned": {"items": [_outage(7000, "22T00:00", "22T23:00"), _outage(9000, "20T00:00", "20T01:00")]},
+        "unplanned": {"items": [_outage(1000, "22T03:30", "22T04:00"), _outage(0, "22T03:00", "22T04:00")]},
+    }
+    # 7000 kW for the whole hour + 1000 kW for half of it = 7.5 MW
+    assert engine._calculate_outage_mw(outages, "2026-12-22T03") == 7.5
+    # an outage that ends at 04:00 is over in the hour that starts at 04:00
+    assert engine._calculate_outage_mw(outages, "2026-12-22T04") == 7.0
     assert engine._calculate_outage_mw(None, "2026-12-22T03") == 0.0
     assert engine._calculate_outage_mw(outages, "garbage") == 0.0
+
+
+def test_broken_outage_records_are_skipped():
+    items = [{"hourlyLoadAvg": 500}, {"hourlyLoadAvg": "x", "startTime": "a", "endTime": "b"},
+             {"hourlyLoadAvg": 500, "startTime": None, "endTime": None}, _outage(2000, "22T03:00", "22T04:00")]
+    assert engine._calculate_outage_mw({"planned": {"items": items}}, "2026-12-22T03") == 2.0
+
+
+def test_result_reports_the_fields_kept_from_an_older_fetch():
+    assert engine.calculate_daily_forecast({}, TARGET)["stale_fields"] == []
+    raw = {"stale_fields": ["finance.smf"]}
+    assert engine.calculate_daily_forecast(raw, TARGET)["stale_fields"] == ["finance.smf"]
 
 
 def test_empty_input_yields_24_balanced_zero_forecasts():
@@ -96,13 +120,14 @@ def test_unpublished_direction_hours_are_excluded_from_baseline():
 
 
 def test_model_probability_scales_forecast_by_magnitude(monkeypatch):
-    model = {"type": "logreg", "trained_at": "2026-12-01", "walk_forward": {"model": 0.7}}
+    model = {"type": "logreg", "trained_at": "2026-12-01", "walk_forward": {"model": 0.7, "net7_baseline": 0.6, "by_confidence": BANDS}}
     monkeypatch.setattr(engine, "load_model", lambda: model)
     monkeypatch.setattr(engine, "build_series", lambda raw: {})
     monkeypatch.setattr(engine, "features", lambda series, target, horizon: {})
     monkeypatch.setattr(engine, "predict_proba", lambda m, feats: (0.75, 0))
     result = engine.calculate_daily_forecast(_raw_with_history([100, -100, 100, -100, 0, 0, 0]), TARGET)
-    assert result["model"] == {"type": "logreg", "trained_at": "2026-12-01", "walk_forward_accuracy": 0.7}
+    assert result["model"] == {"type": "logreg", "trained_at": "2026-12-01", "walk_forward_accuracy": 0.7,
+                               "baseline_accuracy": 0.6, "accuracy_by_confidence": BANDS}
     for prediction in result["hourly_predictions"]:
         assert prediction["forecast_delta_mw"] == pytest.approx(200 / 7, abs=0.01)
         assert prediction["deficit_probability"] == 0.75
