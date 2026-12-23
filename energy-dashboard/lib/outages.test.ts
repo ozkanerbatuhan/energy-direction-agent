@@ -1,0 +1,43 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import type { Outage } from "./api.ts";
+import { isOngoing, outageRows, reasonOf, selectOutages } from "./outages.ts";
+
+const cut = (id: number, province: string, effectedSubscribers: number | null, hourlyLoadAvg: number | null): Outage => ({
+  id,
+  province,
+  district: "Merkez",
+  distributionCompanyName: null,
+  startTime: `2026-12-23T0${id}:00:00+03:00`,
+  endTime: `2026-12-23T1${id}:00:00+03:00`,
+  reason: null,
+  effectedSubscribers,
+  hourlyLoadAvg,
+});
+
+const rows = outageRows({
+  planned: { items: [cut(3, "ANKARA", 50, null), cut(1, "İZMİR", 900, 200)] },
+  unplanned: { items: [cut(2, "ANKARA", null, 700)] },
+});
+const ids = (filter: Parameters<typeof selectOutages>[1]) => selectOutages(rows, filter).map((r) => r.id);
+
+test("cuts can be ordered and filtered", () => {
+  assert.deepEqual(ids({ kind: "all", province: "", order: "subscribers" }), [1, 3, 2]);
+  assert.deepEqual(ids({ kind: "all", province: "", order: "load" }), [2, 1, 3]);
+  assert.deepEqual(ids({ kind: "all", province: "", order: "start" }), [1, 2, 3]);
+  assert.deepEqual(ids({ kind: "planned", province: "ANKARA", order: "start" }), [3]);
+});
+
+test("a cut is ongoing from its start until just before its end", () => {
+  assert.equal(isOngoing(rows[0], Date.parse("2026-12-23T03:00:00+03:00")), true);
+  assert.equal(isOngoing(rows[0], Date.parse("2026-12-23T13:00:00+03:00")), false);
+});
+
+test("a reason that is only a dash is no reason", () => {
+  const reasons = [" - ", null, "-Yatırım Kapsamı - Tesis"].map((reason) => reasonOf({ ...rows[0], reason }));
+  assert.deepEqual(reasons, ["", "", "Yatırım Kapsamı - Tesis"]);
+});
+
+test("a missing list is an empty list", () => {
+  assert.deepEqual(outageRows({ planned: null }), []);
+});

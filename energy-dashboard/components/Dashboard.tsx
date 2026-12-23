@@ -1,0 +1,170 @@
+"use client";
+
+import { Zap } from "lucide-react";
+import { useState } from "react";
+import { LANG_COOKIE, LANGS, makeFormat, MESSAGES, type Lang } from "@/lib/i18n";
+import type { Prediction } from "@/lib/api";
+import { useApi, useNow } from "@/lib/hooks";
+import { dateOf } from "@/lib/time";
+import { VIEWS, type View } from "@/lib/views";
+import ForecastView from "./ForecastView";
+import MarketView from "./MarketView";
+import OutagesView from "./OutagesView";
+import Toolbar from "./Toolbar";
+import { Notice } from "./ui";
+
+const REPOSITORY = "https://github.com/ozkanerbatuhan/energy-direction-agent";
+const POLL_MS = 5 * 60_000;
+/** The backend calculates every 15 minutes; three missed rounds mean that something is wrong. */
+const OLD_MS = 45 * 60_000;
+
+type Props = { initialLang: Lang; initialDate: string | null; initialView: View; serverNow: number };
+
+/** Keeps date and view in the address, so a day can be shared as a link. */
+function writeAddress(date: string | null, view: View) {
+  const params = new URLSearchParams();
+  if (date) params.set("date", date);
+  if (view !== "forecast") params.set("view", view);
+  const query = params.toString();
+  window.history.replaceState(null, "", query ? `?${query}` : window.location.pathname);
+}
+
+/** Remembers the language for the next visit and updates what lives outside of React. */
+function applyLang(lang: Lang) {
+  document.cookie = `${LANG_COOKIE}=${lang}; path=/; max-age=31536000; samesite=lax`;
+  document.documentElement.lang = lang;
+  document.title = MESSAGES[lang].metaTitle;
+}
+
+export default function Dashboard({ initialLang, initialDate, initialView, serverNow }: Props) {
+  const [lang, setLang] = useState(initialLang);
+  const [view, setView] = useState(initialView);
+  // null = follow today, also when midnight passes while the page is open
+  const [pickedDate, setPickedDate] = useState(initialDate);
+  const now = useNow(serverNow);
+
+  const m = MESSAGES[lang];
+  const f = makeFormat(lang);
+  const today = dateOf(now);
+  const date = pickedDate ?? today;
+  const isToday = date === today;
+  const pollMs = isToday ? POLL_MS : undefined;
+
+  const prediction = useApi<Prediction>(view === "forecast" ? `/api/v1/prediction?date=${date}` : null, pollMs);
+
+  function changeLang(next: Lang) {
+    applyLang(next);
+    setLang(next);
+  }
+  function changeDate(next: string) {
+    const picked = next === today ? null : next;
+    setPickedDate(picked);
+    writeAddress(picked, view);
+  }
+  function changeView(next: View) {
+    setView(next);
+    writeAddress(pickedDate, next);
+  }
+
+  const calculatedAt = isToday ? prediction.data?.calculated_at : undefined;
+  // A finished day does not change any more, and fetching it again costs EPİAŞ dozens of requests
+  const canRefresh =
+    view === "forecast" &&
+    prediction.data !== null &&
+    (isToday || prediction.data.hourly_predictions.some((h) => h.realized_delta_mw === null));
+  const isOld = calculatedAt !== undefined && now - Date.parse(calculatedAt) > OLD_MS;
+
+  return (
+    <div className="mx-auto flex min-h-dvh max-w-6xl flex-col px-4 sm:px-6">
+      <a
+        href="#content"
+        className="control sr-only focus:not-sr-only focus:absolute focus:top-2 focus:left-2 focus:z-10 focus:inline-flex"
+      >
+        {m.skipToContent}
+      </a>
+
+      <header className="grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-1 pt-6 pb-4">
+        <p className="flex items-center gap-2 font-semibold">
+          <Zap className="size-5" aria-hidden="true" />
+          {m.title}
+        </p>
+        <p className="col-span-2 row-start-2 text-sm text-ink-2 sm:col-span-1">{m.tagline}</p>
+        <div className="flex items-center gap-4 text-sm sm:row-span-2">
+          <a className="link max-sm:hidden" href={REPOSITORY}>
+            {m.sourceCode}
+          </a>
+          <div role="group" aria-label={m.language} className="flex rounded-lg border border-line-strong bg-surface p-0.5">
+            {LANGS.map((code) => (
+              <button
+                key={code}
+                type="button"
+                lang={code}
+                aria-pressed={lang === code}
+                onClick={() => changeLang(code)}
+                className="min-h-9 min-w-10 rounded-md px-2 text-ink-2 hover:text-ink aria-pressed:bg-ink aria-pressed:text-page"
+              >
+                {code.toUpperCase()}
+              </button>
+            ))}
+          </div>
+        </div>
+      </header>
+
+      <nav aria-label={m.views.label} className="flex gap-5 border-b border-line">
+        {VIEWS.map((name) => (
+          <button
+            key={name}
+            type="button"
+            aria-current={view === name ? "page" : undefined}
+            onClick={() => changeView(name)}
+            className="-mb-px min-h-11 border-b-2 border-transparent text-sm text-ink-2 hover:text-ink aria-[current=page]:border-ink aria-[current=page]:font-medium aria-[current=page]:text-ink"
+          >
+            {m.views[name]}
+          </button>
+        ))}
+      </nav>
+
+      <Toolbar date={date} today={today} m={m} onDate={changeDate}>
+        {view === "forecast" && calculatedAt && !isOld && (
+          <p className="text-sm text-ink-2 tabular-nums">{m.toolbar.calculated(f.clock(calculatedAt))}</p>
+        )}
+        {canRefresh && (
+          <button
+            type="button"
+            className="control"
+            disabled={prediction.refreshing}
+            onClick={() => prediction.reload(!isToday)}
+          >
+            {prediction.refreshing ? m.toolbar.refreshing : m.toolbar.refresh}
+          </button>
+        )}
+      </Toolbar>
+
+      <main id="content" className="flex-1 pb-12">
+        {view === "forecast" && (
+          <>
+            <div className="mb-4 grid gap-2 empty:hidden">
+              {isOld && calculatedAt && <Notice>{m.toolbar.old(f.clock(calculatedAt))}</Notice>}
+              {prediction.data && prediction.error && <Notice>{m.status.refreshFailed}</Notice>}
+              {isToday && !!prediction.data?.stale_fields?.length && <Notice>{m.toolbar.stale}</Notice>}
+            </div>
+            <ForecastView key={date} state={prediction} date={date} now={now} isToday={isToday} m={m} f={f} />
+          </>
+        )}
+        {view === "market" && <MarketView key={date} date={date} isToday={isToday} pollMs={pollMs} m={m} f={f} />}
+        {view === "outages" && <OutagesView key={date} date={date} now={now} isToday={isToday} m={m} f={f} />}
+      </main>
+
+      <footer className="flex flex-wrap justify-between gap-x-8 gap-y-2 border-t border-line py-6 text-sm text-ink-2">
+        <p>
+          {m.footer.source} {m.footer.disclaimer}
+        </p>
+        <p>
+          <a className="link" href={`${REPOSITORY}/issues`}>
+            {m.footer.contribute}
+          </a>
+        </p>
+      </footer>
+    </div>
+  );
+}

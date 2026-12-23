@@ -1,33 +1,34 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Geist } from "next/font/google";
+import { MESSAGES } from "@/lib/i18n";
+import { requestLang } from "@/lib/request-lang";
 import "./globals.css";
 
-const geistSans = Geist({
+const geist = Geist({
   variable: "--font-geist-sans",
-  subsets: ["latin"],
+  subsets: ["latin", "latin-ext"],
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
-  subsets: ["latin"],
-});
+export async function generateMetadata(): Promise<Metadata> {
+  const m = MESSAGES[await requestLang()];
+  return {
+    title: m.metaTitle,
+    description: m.metaDescription,
+    openGraph: { title: m.metaTitle, description: m.metaDescription, type: "website" },
+  };
+}
 
-export const metadata: Metadata = {
-  title: "Energy Agent | AI Prediction",
-  description: "Zaman yolculuğu destekli Şeffaflık Platformu Analiz ve Tahmin Paneli",
+export const viewport: Viewport = {
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#f3f5f7" },
+    { media: "(prefers-color-scheme: dark)", color: "#0d1014" },
+  ],
 };
 
-export default function RootLayout({
-  children,
-}: Readonly<{
-  children: React.ReactNode;
-}>) {
+export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
-    <html
-      lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
-    >
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang={await requestLang()} className={`${geist.variable} antialiased`}>
+      <body>{children}</body>
     </html>
   );
 }

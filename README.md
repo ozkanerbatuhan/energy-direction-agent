@@ -1,138 +1,113 @@
-# ⚡ Energy Agent — Turkish Grid Direction Forecaster
+# Energy Direction Agent
 
-> **Live Demo:** [https://energy-direction-agent.vercel.app](https://energy-direction-agent.vercel.app)
+Will the Turkish power grid be short or long of energy in the next hours? This project forecasts
+the direction of the grid, **deficit** (*açık*) or **surplus** (*fazla*), for every hour of the day
+and then shows how right it was. The data comes from the
+[EPİAŞ Transparency Platform](https://seffaflik.epias.com.tr/), the public data source of the
+Turkish electricity market.
 
-An AI-powered forecasting dashboard that predicts whether the Turkish electricity grid will be in **deficit (AÇIK)** or **surplus (FAZLA)** for every hour of the day, using day-ahead prices, production plans and the last published balancing instructions from [EPİAŞ](https://seffaflik.epias.com.tr/) (the Turkish Electricity Market Transparency Platform).
+**Live: [energy-direction-agent.vercel.app](https://energy-direction-agent.vercel.app)** (Turkish
+and English). The free server sleeps when nobody visits, so the first load can take half a minute.
 
----
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/dashboard-dark.png">
+  <img src="docs/dashboard-light.png" alt="The dashboard: the direction of the running hour, the next six hours, and a chart with forecast and actual values of the day">
+</picture>
 
-## 🏗️ Architecture
+## What the dashboard shows
 
-```
-┌──────────────────────────────────────────────────────┐
-│               Next.js Frontend (Vercel)               │
-│           energy-direction-agent.vercel.app           │
-└───────────────────────┬──────────────────────────────┘
-                        │ API Calls
-┌───────────────────────▼──────────────────────────────┐
-│            FastAPI Backend (Render.com)               │
-│     https://energy-direction-agent.onrender.com       │
-│                                                       │
-│   ┌─────────────┐   ┌──────────────┐  ┌───────────┐  │
-│   │  Scheduler  │   │    Engine    │  │  Storage  │  │
-│   │ (APScheduler│   │ (Forecasting │  │  (Cache / │  │
-│   │   / cron)   │   │   Logic)     │  │  JSON DB) │  │
-│   └─────────────┘   └──────────────┘  └───────────┘  │
-└───────────────────────┬──────────────────────────────┘
-                        │ Fetch
-              ┌─────────▼─────────┐
-              │   EPİAŞ Şeffaflık │
-              │    Transparency   │
-              │     Platform API  │
-              └───────────────────┘
-```
+- **Forecast:** the running hour in one sentence, the next six hours, and a chart and table of the
+  whole day. The forecast stays visible next to the published value, so a wrong hour looks wrong.
+  Pick any past day to see its score.
+- **Market data:** load plan and consumption, production plan and generation, day-ahead and
+  balancing prices, balancing instructions.
+- **Power cuts:** planned and unplanned cuts with place, time, reason, subscribers and load. You can
+  filter them and turn on a notification for large cuts.
 
----
+## How the forecast works
 
-## 🧠 Forecasting Engine
+The target is the **net balancing instruction** of an hour in MWh, YAL minus YAT:
 
-The target is EPİAŞ's realized **net balancing instruction** (YAL − YAT, MWh) per hour:
+- above zero, TEİAŞ told power plants to produce more: the grid was in deficit
+- below zero, it told them to produce less: the grid was in surplus
 
-- `Net > 0` → Grid was **AÇIK (DEFICIT)** — TEİAŞ ordered up-regulation
-- `Net < 0` → Grid was **FAZLA (SURPLUS)** — TEİAŞ ordered down-regulation
+EPİAŞ publishes this about 6 hours late. A logistic regression (`app/model.py`, weights in
+`app/model.json`) gives the probability of a deficit for each hour. It uses only what is known at
+the time of the forecast: the day-ahead price and its shape within the day, the parts of the
+production plan (gas, wind, solar, hydro and so on), the load plan, the last published balancing
+instructions, the difference of the two prices, and how far the real values are from the plans.
+The size of a bar is `(2p - 1)` times the mean absolute instruction of that hour over the last
+7 days.
 
-A logistic regression (`app/model.py`, weights in `app/model.json`) gives the deficit
-probability for each hour, using only what is known `k` hours ahead: day-ahead PTF and its
-shape within the day, KGÜP components (gas, wind, solar, hydro…), LEP, the last published
-net instructions (published ~6 h late), SMF − PTF, and the solar-excluded physical deviation
-(~2 h late). Bar height = (2p − 1) × mean |net| of that hour over the past 7 days.
+### How often is it right?
 
-Walk-forward test (train on all months before, test the next month; May–Oct 2026,
-~38k hour×horizon rows, horizons 1–24 h):
+Walk-forward test: train on all months before, test on the next one. May to 23 December 2026,
+48,956 combinations of hour and horizon, horizons of 1 to 24 hours.
 
-| Model | Direction hit rate |
+| Forecast | Direction right |
 |---|---|
-| Always "surplus" | 47.5% |
-| 7-day same-hour net mean | 60.0% |
-| **Logistic regression (current)** | **65.3%** |
-| … when p > 0.8 or p < 0.2 (13% of hours) | 78% |
+| Mean of the same hour over the last 7 days | 60.0% |
+| **This model** | **65.1%** |
 
-Old in-place physical formula: 46.6% (19 Sep – 8 Oct backtest).
+The model knows when it is unsure:
 
-Retrain monthly: `python scripts/train_model.py --cache hist.json` (needs numpy + scikit-learn
-locally; the backend only reads the JSON weights).
+| Probability of the forecast direction | Share of the hours | Direction right |
+|---|---|---|
+| 50 to 55% | 16% | 52.7% |
+| 55 to 60% | 16% | 57.3% |
+| 60 to 70% | 32% | 64.3% |
+| 70 to 100% | 36% | 74.6% |
 
-The old formula subtracted realtime generation (only metered, licensed PV ≈ 3 GW) from KGÜP
-(all PV incl. unlicensed ≈ 15–19 GW), which showed a fake ~13 GW "deficit" every midday.
-Adding momentum or the physical deviation lowered the hit rate, so they are reported for
-information only. Distribution outages lower consumption, so they are not a deficit term.
+Single days differ a lot: between 10 October and 22 December the median day had 62% of its hours
+right, the worst day 33%.
 
----
+Train it again with `python scripts/train_model.py --cache hist.json`. This needs numpy and
+scikit-learn; the backend itself only reads the weights.
 
-## 📊 Dashboard Features
+### Two things that look right but are not
 
-### Agent Forecast Tab
-- **24-hour bar chart** — realized hours show actual values; future hours show AI forecasts
-- **Forecast accuracy tracking** — for past hours: predicted vs. actual vs. error margin
-- **Reasoning per hour**: the deficit probability, how many hours ahead it was computed, and the average of the same hour over the last days
+- Real-time generation contains only the metered solar plants, the production plan contains all of
+  them. The difference of the two shows a deficit of about 13 GW every midday that does not exist.
+- A power cut lowers consumption, so it is not a part of the deficit. Cuts are shown for
+  information only.
 
-### Raw EPİAŞ Plan Tab
-- **LEP vs DPP chart** — plots the raw market plan delta (Load Estimation Plan minus Day-Ahead Production Plan) without any AI layer
-- **Full data table** — shows LEP (MWh), DPP (MWh), and their theoretical difference per hour
+## Architecture
 
-### Outage Monitor
-- **Planned outages** (Şebeke Çalışmaları) and **unplanned outages** (Plansız Kesintiler)
-- Table columns: Province, District, Outage Start, Outage End, Distribution Company, Reason, Affected Subscribers, Load Loss (MW)
-- Sortable by publish date or criticality (MW impact)
-
----
-
-## 🔌 Data Sources (EPİAŞ APIs)
-
-| Dataset | Description |
-|---------|-------------|
-| `load-estimation-plan` (LEP) | Hourly electricity load forecast |
-| `realtime-generation` | Actual generation per hour |
-| `realtime-consumption` | Actual consumption per hour |
-| `dpp` (KKGÜP) | Day-ahead confirmed production plan |
-| `planned-outages` | Scheduled grid maintenance |
-| `unplanned-outages` | Emergency / fault outages |
-| `mcp` (PTF) | Day-ahead market clearing price |
-| `system-marginal-price` (SMF) | Price in the balancing market |
-| `order-summary-up` / `order-summary-down` (YAL / YAT) | Balancing instructions, the target of the forecast |
-| `system-direction` | Published direction of the grid |
-
----
-
-## ⚙️ Tech Stack
-
-| Layer | Technology |
-|-------|-----------|
-| Frontend | Next.js 16 (App Router), Recharts, Tailwind CSS, Lucide Icons |
-| Backend | FastAPI, Uvicorn, APScheduler |
-| Data Cache | Local JSON files; past dates are deleted 3 days after they were last used |
-| Deployment | Vercel (frontend) + Render (backend) |
-| Auth | EPİAŞ credentials via environment variables |
-
----
-
-## 🚀 Local Development
-
-### Backend
-
-```bash
-# Clone and install
-pip install -r requirements.txt
-
-# Set credentials
-cp .env.example .env
-# Edit .env → EPIAS_USERNAME, EPIAS_PASSWORD
-
-# Run
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+EPİAŞ API  ->  FastAPI backend (Render)  ->  Next.js dashboard (Vercel)
+               fetches every 15 minutes,     asks for the forecast
+               caches, calculates            every 5 minutes
 ```
 
-### Frontend
+```
+app/                 backend
+  main.py            API routes
+  scheduler.py       regular login and data fetch
+  auth.py            EPİAŞ login ticket
+  fetcher.py         EPİAŞ API client
+  storage.py         JSON cache
+  engine.py          forecast of a day
+  model.py           logistic regression, weights in model.json
+scripts/             training of the model
+tests/               backend tests
+energy-dashboard/    dashboard
+  app/               page, layout, colours
+  components/        views and charts
+  lib/               data, time and number logic with its tests
+  lib/messages/      all texts, one file per language
+```
+
+| Route | Answer |
+|---|---|
+| `GET /api/v1/prediction?date=2026-12-20` | forecast and published value of each hour |
+| `GET /api/v1/raw-data/{dataset}?date=2026-12-20` | one data set as EPİAŞ sends it |
+| `GET /docs` | interactive API documentation |
+
+Without `date` both answer for today. A past day is fetched on request and then cached.
+
+## Run it yourself
+
+Dashboard only, with the hosted backend (Node 24):
 
 ```bash
 cd energy-dashboard
@@ -140,59 +115,33 @@ npm install
 npm run dev
 ```
 
-The frontend runs at `http://localhost:3000`. It currently always talks to the hosted backend, because the address is fixed in `page.tsx` ([#1](https://github.com/ozkanerbatuhan/energy-direction-agent/issues/1)).
+It runs at http://localhost:3000. To use your own backend, put its address in
+`energy-dashboard/.env.local`:
 
-### Tests
+```
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
+
+Backend (Python 3.12), with a free account of the EPİAŞ Transparency Platform:
 
 ```bash
-pip install pytest
-python -m pytest -q
+pip install -r requirements.txt
+cp .env.example .env        # then fill in EPIAS_USERNAME and EPIAS_PASSWORD
+uvicorn app.main:app --reload --port 8000
 ```
 
-The tests need no EPİAŞ account and no network.
+Tests need no account and no network:
 
----
-
-## 🌍 Environment Variables
-
-| Variable | Description |
-|----------|-------------|
-| `EPIAS_USERNAME` | EPİAŞ Transparency Platform username |
-| `EPIAS_PASSWORD` | EPİAŞ Transparency Platform password |
-
----
-
-## 📁 Project Structure
-
-```
-energy-direction-agent/
-├── app/                    # FastAPI backend
-│   ├── main.py             # API routes
-│   ├── engine.py           # Forecasting algorithm
-│   ├── model.py            # Logistic regression (weights in model.json)
-│   ├── auth.py             # EPİAŞ login ticket
-│   ├── fetcher.py          # EPİAŞ API client
-│   ├── storage.py          # JSON cache layer
-│   ├── scheduler.py        # Background data refresh
-│   └── config.py           # Settings
-├── energy-dashboard/       # Next.js frontend
-│   └── app/
-│       ├── page.tsx        # Main dashboard
-│       └── layout.tsx      # App layout & metadata
-├── scripts/                # Model training
-├── tests/                  # pytest
-├── data/                   # Cached EPİAŞ data (auto-managed)
-└── requirements.txt
+```bash
+pip install pytest && python -m pytest -q
+cd energy-dashboard && npm run lint && npm run typecheck && npm test
 ```
 
----
+## Contributing
 
-## 🤝 Contributing
+See [CONTRIBUTING.md](CONTRIBUTING.md). Open tasks are in the
+[issues](https://github.com/ozkanerbatuhan/energy-direction-agent/issues).
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). Open tasks are in the [issues](https://github.com/ozkanerbatuhan/energy-direction-agent/issues).
+## License
 
----
-
-## 📄 License
-
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The forecast is not trading advice.

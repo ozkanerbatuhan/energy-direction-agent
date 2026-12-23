@@ -1,36 +1,22 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Dashboard
 
-## Getting Started
+Next.js page of the Energy Direction Agent. How to run it is in the [main README](../README.md).
 
-First, run the development server:
+| Command | What it does |
+|---|---|
+| `npm run dev` | development server at http://localhost:3000 |
+| `npm run lint` | ESLint |
+| `npm run typecheck` | TypeScript |
+| `npm test` | tests of `lib/` with the test runner of Node |
+| `npm run build` | production build |
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
-```
+Some rules that keep the page consistent:
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- **Texts** live only in `lib/messages/`. `en.ts` defines the keys, a missing Turkish text is a
+  type error. The first visit follows the language of the browser, the switch is saved in a cookie.
+- **Colours** are the variables in `app/globals.css`, with a light and a dark value. Orange is
+  always deficit and blue is always surplus. A shape or a word says the same, so that nobody
+  depends on the colour.
+- **Times** are always Istanbul time, whatever the time zone of the reader is. Use `lib/time.ts`.
+- **Logic** that can be tested without a browser belongs in `lib/`, not in a component.
+- **Charts** are plain SVG. The numbers of each chart are also in a table.

@@ -22,7 +22,12 @@ Dashboard:
 cd energy-dashboard
 npm install
 npm run dev
+npm run lint && npm run typecheck && npm test
 ```
+
+It talks to the hosted backend, so you need no EPİAŞ account for the dashboard. Set
+`NEXT_PUBLIC_API_URL` in `energy-dashboard/.env.local` to use your own. The rules for texts, colours
+and times are in [energy-dashboard/README.md](energy-dashboard/README.md).
 
 ## Picking something
 
@@ -38,8 +43,8 @@ npm run dev
 - **A change to the forecast needs a number.** Say what the hit rate was before and after, how it
   was measured, and on which dates. Use only data that was known at the time of the forecast.
 - **No secrets in the log.** No user name, password or login ticket, not even a part of it.
-- For a visible change in the dashboard, add a screenshot.
-- New code, comments and commits in English. Older comments are in Turkish; they can stay.
+- For a visible change in the dashboard, add a screenshot in light and dark, and one at phone width.
+- Code, comments and commits are in English. Texts of the dashboard exist in Turkish and English.
 
 ## AI-assisted contributions
 

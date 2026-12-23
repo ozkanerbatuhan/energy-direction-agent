@@ -1,26 +1,164 @@
 @import "tailwindcss";
 
+/*
+ * Colours. Orange always means deficit and blue always means surplus, in every view.
+ * The pair was checked for colour blindness on both surfaces, and the direction is also
+ * written or drawn as a shape everywhere, so colour is never the only signal.
+ */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
-}
-
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  color-scheme: light dark;
+  --page: #f3f5f7;
+  --surface: #ffffff;
+  --sunken: #edf0f3;
+  --ink: #14181d;
+  --ink-2: #4d5761;
+  --ink-3: #66707b;
+  --line: #dfe3e8;
+  --line-strong: #b9c1ca;
+  --deficit: #d9480f;
+  --deficit-soft: #f3c2ae;
+  --surplus: #257de0;
+  --surplus-soft: #b3d2f5;
+  --actual: #6a4ce2;
+  --warning: #8a5300;
+  --warning-soft: #fff3dc;
+  --focus: #14181d;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+    --page: #0d1014;
+    --surface: #14181d;
+    --sunken: #1d2229;
+    --ink: #eceff2;
+    --ink-2: #aab3bd;
+    --ink-3: #8d97a3;
+    --line: #272d35;
+    --line-strong: #46505b;
+    --deficit: #e76624;
+    --deficit-soft: #6b3518;
+    --surplus: #338ced;
+    --surplus-soft: #1d456f;
+    --actual: #9887ef;
+    --warning: #f0b95a;
+    --warning-soft: #2c2312;
+    --focus: #eceff2;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+@theme inline {
+  --color-page: var(--page);
+  --color-surface: var(--surface);
+  --color-sunken: var(--sunken);
+  --color-ink: var(--ink);
+  --color-ink-2: var(--ink-2);
+  --color-ink-3: var(--ink-3);
+  --color-line: var(--line);
+  --color-line-strong: var(--line-strong);
+  --color-deficit: var(--deficit);
+  --color-surplus: var(--surplus);
+  --color-actual: var(--actual);
+  --color-warning: var(--warning);
+  --color-warning-soft: var(--warning-soft);
+  --font-sans: var(--font-geist-sans);
+}
+
+@layer base {
+  body {
+    background: var(--page);
+    color: var(--ink);
+    font-family: var(--font-sans), system-ui, sans-serif;
+    scrollbar-color: var(--line-strong) transparent;
+  }
+
+  ::selection {
+    background: var(--ink);
+    color: var(--page);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  input,
+  select {
+    accent-color: var(--ink);
+  }
+}
+
+@layer components {
+  .control {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    min-height: 2.5rem;
+    padding: 0 0.75rem;
+    border: 1px solid var(--line-strong);
+    border-radius: 0.5rem;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 0.875rem;
+    transition: background-color 150ms ease-out;
+  }
+
+  .control:hover:not(:disabled) {
+    background: var(--sunken);
+  }
+
+  .control:disabled {
+    color: var(--ink-3);
+    border-color: var(--line);
+    cursor: not-allowed;
+  }
+
+  .panel {
+    border: 1px solid var(--line);
+    border-radius: 0.75rem;
+    background: var(--surface);
+  }
+
+  .link {
+    text-decoration: underline;
+    text-decoration-color: var(--line-strong);
+    text-underline-offset: 0.2em;
+  }
+
+  .link:hover {
+    text-decoration-color: currentColor;
+  }
+
+  .skeleton {
+    border-radius: 0.5rem;
+    background: var(--sunken);
+    animation: breathe 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes breathe {
+  50% {
+    opacity: 0.5;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation: none !important;
+    transition: none !important;
+  }
 }
