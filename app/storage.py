@@ -1,8 +1,8 @@
 """
-storage.py — data.json dosyası üzerinde okuma/yazma işlemleri.
+storage.py: reads and writes the data.json file.
 
-• Dosya yoksa veya bozuksa güvenli bir şekilde boş dict döndürür.
-• Yazma işleminde atomik güncelleme yapar (önce temp, sonra rename).
+• Returns an empty dict when the file is missing or broken.
+• Writes atomically (temporary file first, then rename).
 """
 
 import json
@@ -15,7 +15,7 @@ from app.config import settings
 
 logger = logging.getLogger(__name__)
 
-# Önbellek biçimi değişince artır; eski sürümdeki dosyalar okunmaz (ör. 3 günlük pencere, eski K.PTF).
+# Increase when the cache format changes; files of an older version are not read (e.g. 3-day window, old PTF).
 # 3: days cached without yal / load_estimation / dpp / k_ptf / smf are no longer trusted.
 HISTORY_SCHEMA = 3
 
@@ -50,18 +50,18 @@ def _missing_datasets(raw_data: dict) -> list[str]:
 
 
 def _data_path() -> Path:
-    """data.json yolunu Path nesnesi olarak döndürür."""
+    """Path of data.json."""
     return Path(settings.DATA_FILE)
 
 
 async def read_data() -> dict:
     """
-    data.json dosyasını okur ve dict olarak döndürür.
-    Dosya yoksa veya parse edilemezse boş dict döndürür.
+    Read data.json and return it as a dict.
+    Returns an empty dict when the file is missing or cannot be parsed.
     """
     path = _data_path()
     if not path.exists():
-        logger.info("data.json henüz oluşturulmamış — boş dict dönülüyor.")
+        logger.info("data.json does not exist yet, returning an empty dict.")
         return {}
 
     try:
@@ -69,14 +69,14 @@ async def read_data() -> dict:
         data = json.loads(text)
         return data
     except (json.JSONDecodeError, OSError) as exc:
-        logger.warning("data.json okunamadı: %s — boş dict dönülüyor.", exc)
+        logger.warning("Could not read data.json: %s. Returning an empty dict.", exc)
         return {}
 
 
 async def write_data(data: dict) -> None:
     """
-    data dict'ini data.json dosyasına yazar.
-    Atomik yazma: önce .tmp dosyasına yazar, sonra rename eder.
+    Write the dict to data.json.
+    Atomic: writes a .tmp file first, then renames it.
     """
     path = _data_path()
     tmp_path = path.with_suffix(".json.tmp")
@@ -87,12 +87,12 @@ async def write_data(data: dict) -> None:
             encoding="utf-8",
         )
         tmp_path.replace(path)
-        logger.info("data.json güncellendi.")
+        logger.info("data.json updated.")
     except OSError:
-        logger.exception("data.json yazılamadı.")
+        logger.exception("Could not write data.json.")
 
 def _history_dir() -> Path:
-    """Geçmiş verilerin kaydedileceği dizini döndürür."""
+    """Folder for the data of past days."""
     path = Path("data/history")
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -102,8 +102,8 @@ def _history_path(date_str: str) -> Path:
 
 async def read_history_cache(date_str: str) -> dict | None:
     """
-    Belirtilen güne ait önbellek dosyasını okur.
-    Geçerli bir kayıt varsa içeriğini değiştirmeden dosya zamanını yeniler.
+    Read the cache file of the given day.
+    A valid record refreshes the file time; its content does not change.
     """
     path = _history_path(date_str)
     if not path.exists():
@@ -118,37 +118,37 @@ async def read_history_cache(date_str: str) -> dict | None:
         if payload is None:
             return None
     except (json.JSONDecodeError, UnicodeDecodeError, OSError) as exc:
-        logger.warning(f"Geçmiş önbellek ({date_str}) okunamadı: {exc}")
+        logger.warning(f"Could not read the history cache ({date_str}): {exc}")
         return None
 
     try:
         os.utime(path)
     except OSError as exc:
-        logger.warning("Önbellek zamanı güncellenemedi (%s): %s", date_str, exc)
+        logger.warning("Could not refresh the cache file time (%s): %s", date_str, exc)
     return payload
 
 async def write_history_cache(date_str: str, raw_data: dict) -> None:
     """
-    Belirtilen güne ait API yanıtını önbelleğe yazar. (Hatalı/boş verileri filtrele)
-    Eğer çekilen veriler boş değilse kaydeder.
+    Write the API response of the given day to the cache.
+    Incomplete or empty data is not cached.
     """
-    # Basit güvenlik filtresi: eğer RT Generation veya RT Consumption boşsa arıza veya 429 oluşmuş olabilir!
+    # Simple guard: empty realtime generation or consumption can mean an outage or a 429 answer
     if not raw_data.get("realtime_generation") or not raw_data.get("realtime_consumption"):
-        logger.warning(f"{date_str} için veriler eksik (Muhtemel 429 hatası) — Önbelleğe alınmıyor.")
+        logger.warning(f"Incomplete data for {date_str} (possibly HTTP 429), not caching.")
         return
 
-    # EPİAŞ dengeleme verisini saatler sonra yayınlıyor; gün tamamlanmadan önbelleğe alınırsa
-    # eksik hâli kalıcı olur (her okuma dosya zamanını yenilediği için hiç silinmez).
+    # EPİAŞ publishes balancing data hours later. A day cached before it is complete would stay
+    # incomplete forever (every read refreshes the file time, so it is never deleted).
     directions = ((raw_data.get("finance") or {}).get("system_direction") or {}).get("items") or []
     published = {i.get("date", "")[:13] for i in directions
                  if i.get("systemDirection") and i.get("date", "").startswith(date_str)}
     if len(published) < 24:
-        logger.info(f"{date_str} henüz tamamlanmadı ({len(published)}/24 saat yön) — önbelleğe alınmıyor.")
+        logger.info(f"{date_str} is not complete yet ({len(published)}/24 hours with a direction), not caching.")
         return
 
     missing = _missing_datasets(raw_data)
     if missing:
-        logger.warning(f"{date_str}: missing data sets ({', '.join(missing)}) — not caching.")
+        logger.warning(f"{date_str}: missing data sets ({', '.join(missing)}), not caching.")
         return
 
     path = _history_path(date_str)
@@ -164,13 +164,13 @@ async def write_history_cache(date_str: str, raw_data: dict) -> None:
             encoding="utf-8",
         )
         tmp_path.replace(path)
-        logger.info(f"{date_str} için API uç noktası önbelleğe alındı.")
+        logger.info(f"API response for {date_str} cached.")
     except OSError:
-        logger.exception(f"{date_str} önbelleğe yazılamadı.")
+        logger.exception(f"Could not write the cache for {date_str}.")
 
 def cleanup_old_history(days: int = 3) -> None:
     """
-    Son okuma veya yazma zamanı belirtilen süreden eski olan dosyaları siler.
+    Delete files whose last read or write is older than the given number of days.
     """
     history_dir = _history_dir()
     cutoff_time = time.time() - (days * 86400)
@@ -184,7 +184,7 @@ def cleanup_old_history(days: int = 3) -> None:
         except FileNotFoundError:
             continue
         except OSError as exc:
-            logger.warning("Önbellek temizlenemedi (%s): %s", file_path, exc)
+            logger.warning("Could not clean the cache (%s): %s", file_path, exc)
                 
     if deleted_count > 0:
-        logger.info(f"{deleted_count} adet eski önbellek dosyası temizlendi.")
+        logger.info(f"Deleted {deleted_count} old cache files.")

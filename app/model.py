@@ -1,11 +1,11 @@
 """
-model.py — Sistem yönü (açık / fazla) için lojistik regresyon: özellikler + çıkarım.
+model.py: logistic regression for the system direction (deficit / surplus), features + inference.
 
-Eğitim `scripts/train_model.py` ile yapılır; katsayılar `app/model.json`'a yazılır.
-Özellikler burada tek yerde tanımlı — eğitim de çıkarım da `features()`'ı çağırır,
-böylece eğitimle canlı arasında özellik kayması olmaz. Saf Python: sklearn gerekmez.
+Training is done by `scripts/train_model.py`, which writes the coefficients to `app/model.json`.
+The features are defined only here: training and inference both call `features()`, so the two
+cannot drift apart. Pure Python, no sklearn needed.
 
-Zaman: EPİAŞ saatleri "YYYY-MM-DDTHH" anahtarıyla, İstanbul yerel saatinde (yaz saati yok).
+Time: hours use "YYYY-MM-DDTHH" keys in Istanbul local time (no daylight saving).
 """
 
 import json
@@ -15,22 +15,22 @@ from pathlib import Path
 
 MODEL_PATH = Path(__file__).resolve().parent / "model.json"
 
-# Yayın gecikmeleri (9 Eki 2026 ölçümü): yön/SMF/net ~6 sa, gerçek zamanlı tüketim/üretim ~2 sa
+# Publication delays (measured on 9 Oct 2026): direction/SMF/net ~6 h, realtime consumption/generation ~2 h
 PUB_LAG = 6
 PHYS_LAG = 2
 
 FEATURES = [
-    # gün öncesinden bilinenler
+    # known a day ahead
     "hs", "hc", "wkend",
     "ptf", "ptf_dev", "ptf_rank", "ptf_d1", "ptf_n1", "ptf_dmean",
     "lep", "dpp", "dpp_sun", "dpp_wind", "dpp_gas", "dpp_hydro", "dpp_river", "dpp_coal", "dpp_lig",
     "lep_dpp", "gas_dev", "net7",
-    # ufka bağlı: k = hedef saat ile "şimdi" arası saat
+    # depends on the horizon: k = hours between "now" and the target hour
     "k", "net_last", "net_last3", "smfptf_last", "net_24", "net_168", "acik_168",
     "phys_last", "phys_last3", "wind_dev_last",
 ]
 
-# EPİAŞ alanı → seri adı
+# EPİAŞ field → series name
 _SOURCES = {
     "ptf": [("price", "ptf")],
     "smf": [("systemMarginalPrice", "smf")],
@@ -48,10 +48,11 @@ def hkey(t: datetime) -> str:
 
 def build_series(items_by_source: dict[str, list[dict]]) -> dict[str, dict[str, float]]:
     """
-    EPİAŞ item listelerinden saat anahtarlı seriler kurar.
-    items_by_source anahtarları: ptf, smf, load_estimation, realtime_consumption,
+    Build series keyed by hour from EPİAŞ item lists.
+    Keys of items_by_source: ptf, smf, load_estimation, realtime_consumption,
     realtime_generation, dpp, yal, system_direction.
-    Net ve SMF yalnız sistem yönü yayınlanmış saatler için alınır (yayınlanmamış saat net=0 gelir).
+    Net and SMF are used only for hours whose system direction is published
+    (an unpublished hour comes back as net=0).
     """
     S: dict[str, dict[str, float]] = {}
     for src, fields in _SOURCES.items():
@@ -95,7 +96,7 @@ def _day_values(series: dict[str, float], day: str) -> list[float] | None:
 
 
 def _window(series: dict[str, float], end: datetime, n: int) -> list[float] | None:
-    """end dahil geriye n saat; eksik varsa None."""
+    """n hours back from `end`, `end` included; None if any hour is missing."""
     out = []
     for i in range(n):
         v = series.get(hkey(end - timedelta(hours=i)))
@@ -106,14 +107,14 @@ def _window(series: dict[str, float], end: datetime, n: int) -> list[float] | No
 
 
 def _pct_rank(values: list[float], v: float) -> float:
-    """pandas rank(pct=True, method='average') ile aynı."""
+    """Same as pandas rank(pct=True, method='average')."""
     less = sum(1 for x in values if x < v)
     eq = sum(1 for x in values if x == v)
     return (less + (eq + 1) / 2) / len(values)
 
 
 def features(S: dict[str, dict[str, float]], t: datetime, k: int) -> dict[str, float | None]:
-    """Hedef saat t için, t'den k saat önce bilinebilecek bilgiyle özellikler. Eksik olan None."""
+    """Features for target hour t from what is known k hours before t. Missing ones are None."""
     key = hkey(t)
     day = t.strftime("%Y-%m-%d")
     f: dict[str, float | None] = {}
@@ -171,8 +172,8 @@ def load_model() -> dict | None:
 
 def predict_proba(model: dict, f: dict[str, float | None]) -> tuple[float, int]:
     """
-    Açık olasılığı. Eksik özellik eğitim ortalamasıyla doldurulur (standartlaştırılmış 0).
-    İkinci değer eksik özellik sayısı.
+    Deficit probability. A missing feature is filled with its training mean (0 when standardized).
+    The second value is the number of missing features.
     """
     z = model["intercept"]
     missing = 0

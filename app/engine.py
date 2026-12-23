@@ -1,12 +1,12 @@
 """
-engine.py — Türkiye şebekesi saatlik açık / fazla yön tahmini.
+engine.py: hourly deficit / surplus forecast for the Turkish grid.
 
-Hedef büyüklük EPİAŞ'ın gerçekleşen net dengeleme talimatıdır (YAL − YAT):
-    Net > 0  →  AÇIK (DEFICIT)   — TEİAŞ yük aldırdı
-    Net < 0  →  FAZLA (SURPLUS)  — TEİAŞ yük attırdı
-Yön ve açık olasılığı app/model.py'deki lojistik regresyondan gelir (model.json yoksa
-son BASELINE_DAYS günün aynı saatindeki net ortalamasına düşer). Fiziksel sapma ve arıza
-yalnız bilgi amaçlı.
+The target is the realized net balancing instruction of EPİAŞ (YAL - YAT, up minus down):
+    Net > 0  →  AÇIK (DEFICIT)   TEİAŞ ordered up-regulation
+    Net < 0  →  FAZLA (SURPLUS)  TEİAŞ ordered down-regulation
+The direction and the deficit probability come from the logistic regression in app/model.py.
+Without model.json the forecast falls back to the mean net value of the same hour over the last
+BASELINE_DAYS days. The physical deviation and the outages are for information only.
 """
 
 import logging
@@ -19,15 +19,15 @@ logger = logging.getLogger(__name__)
 
 TZ_ISTANBUL = ZoneInfo("Europe/Istanbul")
 
-# Tahmin tabanı: kaç günün aynı saati ortalanır (backtest: 7 gün en iyi)
+# Forecast baseline: how many days of the same hour are averaged (7 was best in the backtest)
 BASELINE_DAYS = 7
 
 
 def _find_value(items: list[dict] | None, hour_key: str, fields: list[str]) -> float | None:
     """
-    EPİAŞ API'sinden dönen item listesi içinde, belirtilen saate
-    ait olan kaydın değerini verilen alan adlarıyla arar ve döndürür.
-    hour_key: "2026-03-30T14" formundadır.
+    Find the record of the given hour in an EPİAŞ item list and return the first
+    of the given fields that has a numeric value.
+    hour_key looks like "2026-03-30T14".
     """
     if not items:
         return None
@@ -47,8 +47,8 @@ def _find_value(items: list[dict] | None, hour_key: str, fields: list[str]) -> f
 
 def _find_string(items: list[dict] | None, hour_key: str, fields: list[str]) -> str | None:
     """
-    EPİAŞ API'sinden dönen item listesi içinde, belirtilen saate
-    ait olan kaydın değerini string olarak arar ve döndürür.
+    Find the record of the given hour in an EPİAŞ item list and return the first
+    of the given fields that has a value, as a string.
     """
     if not items:
         return None
@@ -65,11 +65,12 @@ def _find_string(items: list[dict] | None, hour_key: str, fields: list[str]) -> 
 
 def _non_solar(items: list[dict] | None, hour_key: str, total_fields: list[str], sun_fields: list[str]) -> float | None:
     """
-    Toplam üretimden güneşi düşer.
+    Total generation without solar.
 
-    Gerçek zamanlı üretim yalnız sayacı anlık okunan (lisanslı) GES'leri içerir (~3 GW),
-    KGÜP ise lisanssız GES dahil tüm güneşi (~15-19 GW). İkisi doğrudan çıkarılırsa
-    öğlen güneş eğrisi kadar sahte "açık" doğar; karşılaştırma güneşsiz yapılır.
+    Realtime generation contains only licensed solar plants with live metering (~3 GW), while
+    the production plan (DPP) contains all solar, unlicensed plants included (~15-19 GW).
+    Subtracting one from the other creates a false "deficit" at noon in the shape of the solar
+    curve, so the comparison is made without solar.
     """
     total = _find_value(items, hour_key, total_fields)
     if total is None:
@@ -80,7 +81,7 @@ def _non_solar(items: list[dict] | None, hour_key: str, total_fields: list[str],
 
 def _extract_items(response: dict | None) -> list[dict]:
     """
-    API yanıtından item listesini güvenle çıkarır.
+    Safely extract the item list from an API response.
     """
     if not response:
         return []
@@ -101,8 +102,7 @@ def _extract_items(response: dict | None) -> list[dict]:
 
 def _calculate_outage_mw(outages: dict | None, hour_key: str) -> float:
     """
-    Arıza/kesinti verilerinden belirtilen saati kapsayan ve aktif olan
-    kesintilerin toplam kapasite kaybını (MW) hesaplar.
+    Total capacity loss (MW) of the outages that are active during the given hour.
     """
     if not outages:
         return 0.0
@@ -167,15 +167,17 @@ def _get_direction(delta: float) -> str:
 
 def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | None:
     """
-    24 saatlik sistem yönü tahmini.
+    24-hour forecast of the system direction.
 
-    Her saat için açık olasılığı p = lojistik regresyon (app/model.py), "şimdi"den
-    o saate kadar geçen ufukla (k) bilinebilecek veriyle. Bar değeri:
-        forecast_delta_mw = (2p − 1) × son 7 günün bu saatteki ortalama |net|
-    Yön modelden, büyüklük geçmişten. Ay ay ileri yürüyen test (May–Eki 2026):
-    %65 yön isabeti; 7 günlük net ortalaması %60, eski fiziksel formül ~%47-52.
+    For every hour the deficit probability p comes from the logistic regression (app/model.py),
+    using only data that can be known k hours ahead, where k is the distance from "now" to that
+    hour. Bar value:
+        forecast_delta_mw = (2p - 1) × mean |net| of this hour over the last 7 days
+    The direction comes from the model, the size from the past. Month-by-month walk-forward test
+    (May-Oct 2026): 65% correct direction; the 7-day net mean gets 60%, the old physical formula
+    about 47-52%.
     """
-    logger.info("Net talimat tabanlı yön tahmini başlatılıyor...")
+    logger.info("Starting the direction forecast based on net instructions...")
 
     if target_date:
         now = datetime.strptime(target_date, "%Y-%m-%d").replace(tzinfo=TZ_ISTANBUL)
@@ -199,7 +201,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
         return _find_value(yal_items, key, ["net"])
 
     def physical_at(key: str) -> float | None:
-        """Güneş hariç fiziksel sapma: (Tüketim − LEP) − (Üretim − KGÜP)."""
+        """Physical deviation without solar: (consumption - LEP) - (generation - DPP)."""
         r_cons = _find_value(cons_items, key, ["consumption", "value"])
         e_cons = _find_value(load_items, key, ["lep", "llesValue", "value"])
         r_gen  = _non_solar(gen_items, key, ["total", "value"], ["sun"])
@@ -221,7 +223,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
         magnitudes_mw[hour_str] = sum(abs(v) for v in vals) / len(vals) if vals else 0.0
         baseline_counts[hour_str] = len(vals)
 
-    # Lojistik regresyon (app/model.py). Yoksa 7 günlük ortalamaya düşülür.
+    # Logistic regression (app/model.py). Falls back to the 7-day mean without a model.
     model = load_model()
     S = build_series({
         "ptf": _extract_items(finance_raw.get("k_ptf")),
@@ -233,7 +235,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
         "yal": yal_items,
         "system_direction": sys_dir_items,
     }) if model else None
-    # "Şimdi": bugün için içinde bulunulan saat; geçmiş bir gün için gün sonu (her saat 1 saat önceden)
+    # "Now": the current hour for today; the end of the day for a past day (each hour 1 hour ahead)
     now_hour = (now if not target_date else today_start + timedelta(days=1)).replace(
         minute=0, second=0, microsecond=0, tzinfo=None)
 
@@ -243,7 +245,8 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
         t_key = f"{today_str}T{hour_str}"
 
         base = baselines_mw[hour_str]
-        # EPİAŞ yayınlamadığı saatler için net=0 döndürüyor; gerçekleşen sayılması için yön de yayınlanmış olmalı
+        # EPİAŞ returns net=0 for hours it has not published yet, so an hour counts as realized
+        # only when its direction is published too
         epias_dir = _find_string(sys_dir_items, t_key, ["systemDirection"])
         realized = net_at(t_key) if epias_dir else None
         physical = physical_at(t_key)
@@ -262,7 +265,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
             t = today_start.replace(tzinfo=None) + timedelta(hours=h)
             horizon = max(1, int((t - now_hour).total_seconds() // 3600))
             prob, missing = predict_proba(model, features(S, t, horizon))
-            # Yön modelden, büyüklük son 7 günün bu saatteki ortalama |net|'inden
+            # Direction from the model, size from the mean |net| of this hour over the last 7 days
             forecast = (2 * prob - 1) * magnitudes_mw[hour_str]
             reason = f"Açık olasılığı %{round(prob * 100)} ({horizon} sa önceden) | " + reason
 

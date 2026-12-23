@@ -1,11 +1,12 @@
 """
-train_model.py — app/model.json'u yeniden eğitir.
+train_model.py: retrains app/model.json.
 
-    python scripts/train_model.py                    # EPİAŞ'tan 1 Oca'dan bugüne çeker
-    python scripts/train_model.py --cache hist.json  # çekilen veriyi kaydet / varsa ondan oku
+    python scripts/train_model.py                    # fetches 1 Jan until today from EPİAŞ
+    python scripts/train_model.py --cache hist.json  # saves the fetched data / reads it if present
 
-Gerekenler (yalnız eğitim için, backend'e girmez): numpy, scikit-learn. .env'de EPİAŞ hesabı.
-Ayda bir yeniden eğitmek yeterli; rejim (açık/fazla oranı) aydan aya kayıyor.
+Needs numpy and scikit-learn (only for training, the backend does not use them) and an EPİAŞ
+account in .env. Retraining once a month is enough; the share of deficit hours moves from month
+to month.
 """
 
 import argparse
@@ -58,7 +59,7 @@ def rows(S, hours):
     X, y, months = [], [], []
     for t in hours:
         net = S["net"].get(t.strftime("%Y-%m-%dT%H"))
-        if not net:  # yayınlanmamış ya da tam denge
+        if not net:  # not published yet, or exactly balanced
             continue
         for k in HORIZONS:
             f = features(S, t, k)
@@ -93,9 +94,9 @@ def main():
     t0 = datetime.fromisoformat(a.start)
     hours = [t0 + timedelta(hours=i) for i in range(int((datetime.now() - t0).total_seconds() // 3600))]
     X, y, months = rows(S, hours)
-    print(f"satır {len(y)}, açık oranı {y.mean():.3f}")
+    print(f"rows {len(y)}, deficit share {y.mean():.3f}")
 
-    # Ay ay ileri yürüyen test: her ay yalnız kendisinden önceki aylarla eğitilir
+    # Month-by-month walk-forward test: every month is trained only on the months before it
     uniq = sorted(set(months))
     report = []
     for m in uniq[4:]:
@@ -104,10 +105,10 @@ def main():
         acc = float((lr.predict(sc.transform(X[te])) == y[te]).mean())
         net7 = float(((X[te][:, FEATURES.index("net7")] > 0).astype(int) == y[te]).mean())
         report.append({"month": int(m), "n": int(te.sum()), "model": round(acc, 4), "net7": round(net7, 4)})
-        print(m, f"model {acc:.3f}  7g-ort {net7:.3f}  n={te.sum()}")
+        print(m, f"model {acc:.3f}  7d-mean {net7:.3f}  n={te.sum()}")
     wm = sum(r["model"] * r["n"] for r in report) / sum(r["n"] for r in report)
     wb = sum(r["net7"] * r["n"] for r in report) / sum(r["n"] for r in report)
-    print(f"ağırlıklı: model {wm:.3f}  7g-ort {wb:.3f}")
+    print(f"weighted: model {wm:.3f}  7d-mean {wb:.3f}")
 
     sc, lr = fit(X, y)
     MODEL_PATH.write_text(json.dumps({
@@ -124,7 +125,7 @@ def main():
         "intercept": round(float(lr.intercept_[0]), 6),
         "walk_forward": {"monthly": report, "model": round(wm, 4), "net7_baseline": round(wb, 4)},
     }, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("yazıldı:", MODEL_PATH)
+    print("written:", MODEL_PATH)
 
 
 if __name__ == "__main__":

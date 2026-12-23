@@ -1,14 +1,15 @@
 """
-fetcher.py — EPİAŞ Şeffaflık Platformu veri çekme modülü.
+fetcher.py: fetches data from the EPİAŞ Transparency Platform.
 
-Dört farklı API uç noktasından bugüne ait verileri çeker:
-  1. Tahmini Tüketim (Load Estimation Plan)
-  2. Gerçekleşen Tüketim (Realtime Consumption)
-  3. Gerçekleşen Üretim (Realtime Generation)
-  4. Arızalar / Kesintiler (Planlı + Plansız)
+Data sets:
+  1. Load Estimation Plan (LEP)
+  2. Realtime Consumption
+  3. Realtime Generation
+  4. Day-ahead production plan (DPP, KGÜP in Turkish)
+  5. Outages (planned + unplanned)
+  6. Prices and balancing (PTF, SMF, YAT, YAL, system direction)
 
-urllib3 kullanır (eptr2 referansıyla uyumlu — httpx EPİAŞ ile
-"Server disconnected" hatası verdiği için değiştirildi).
+Uses urllib3, like eptr2: httpx failed with "Server disconnected" against EPİAŞ.
 """
 
 import asyncio
@@ -38,19 +39,18 @@ from app.config import (
 
 logger = logging.getLogger(__name__)
 
-# Türkiye saat dilimi
+# Time zone of Turkey
 TZ_ISTANBUL = ZoneInfo("Europe/Istanbul")
 
-# Retry ayarları
+# Retry settings
 MAX_RETRIES = 3
-RETRY_BACKOFF = 2  # saniye
+RETRY_BACKOFF = 2  # seconds
 
 
 def _fetch_range(target_date: str = None) -> tuple[str, str]:
     """
-    Geçmiş 10 günlük veriyi de kapsayacak biçimde
-    (target_date - 10 days) ile (target_date) arasındaki başlangıç ve bitiş saatlerini
-    EPİAŞ'ın beklediği T00:00:00+03:00 formatında döndürür.
+    Start and end of the range to fetch, from (target_date - 10 days) to target_date,
+    in the T00:00:00+03:00 format that EPİAŞ expects.
     """
     if target_date:
         now = datetime.strptime(target_date, "%Y-%m-%d").replace(tzinfo=TZ_ISTANBUL)
@@ -58,7 +58,7 @@ def _fetch_range(target_date: str = None) -> tuple[str, str]:
         now = datetime.now(tz=TZ_ISTANBUL)
         
     day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    past_start = day_start - timedelta(days=10)  # model: 8 gün net7 + 168 sa pencere + gecikme
+    past_start = day_start - timedelta(days=10)  # model: 8 days for net7 + 168 h window + delay
     
     fmt = "%Y-%m-%dT%H:%M:%S%z"
     start_raw = past_start.strftime(fmt)
@@ -72,8 +72,8 @@ def _fetch_range(target_date: str = None) -> tuple[str, str]:
 
 def _today_period(target_date: str = None) -> str:
     """
-    Belirtilen veya bugünün tarihini EPİAŞ period formatında döndürür.
-    eptr2 referansıyla: YYYY-MM-DDT00:00:00+03:00
+    The given day, or today, in the EPİAŞ period format.
+    Same as eptr2: YYYY-MM-DDT00:00:00+03:00
     """
     if target_date:
         now = datetime.strptime(target_date, "%Y-%m-%d").replace(tzinfo=TZ_ISTANBUL)
@@ -88,8 +88,8 @@ def _today_period(target_date: str = None) -> str:
 
 def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
     """
-    EPİAŞ API'sine urllib3 ile senkron POST isteği atar.
-    Bağlantı hatalarında retry uygular.
+    Send a synchronous POST request to the EPİAŞ API with urllib3.
+    Retries on connection errors.
     """
     http = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     headers = {
@@ -110,16 +110,16 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
             if res.status in (200, 201):
                 return json.loads(res.data.decode("utf-8"))
 
-            # 4xx/5xx hata — retry etmeden loglayıp dön
+            # 4xx/5xx: log it and return without a retry
             err_text = res.data.decode("utf-8", errors="replace")[:500]
             logger.warning(
-                "API yanıt hatası (HTTP %d): %s — %s",
+                "API error response (HTTP %d): %s: %s",
                 res.status, url, err_text,
             )
-            # 408 / 502 / 503 / 504 gibi sunucu hatalarında tekrar dene
+            # Try again on server errors such as 408 / 502 / 503 / 504
             if res.status in (408, 502, 503, 504) and attempt < MAX_RETRIES:
                 wait = RETRY_BACKOFF * attempt
-                logger.info("Tekrar deneniyor (%d/%d) — %d sn sonra…", attempt, MAX_RETRIES, wait)
+                logger.info("Retrying (%d/%d) in %d s…", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
             return None
@@ -127,25 +127,25 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
         except Exception as exc:
             wait = RETRY_BACKOFF * attempt
             logger.warning(
-                "API bağlantı hatası (deneme %d/%d): %s — %s. %d sn sonra tekrar denenecek…",
+                "API connection error (attempt %d/%d): %s: %s. Next attempt in %d s…",
                 attempt, MAX_RETRIES, url, exc, wait,
             )
             if attempt < MAX_RETRIES:
                 time.sleep(wait)
 
-    logger.error("API isteği %d denemede de başarısız oldu: %s", MAX_RETRIES, url)
+    logger.error("API request failed after %d attempts: %s", MAX_RETRIES, url)
     return None
 
 
 async def _post(url: str, body: dict, tgt: str) -> dict | None:
-    """Senkron _post_sync'i event loop'u bloklamadan çalıştırır."""
+    """Run the synchronous _post_sync without blocking the event loop."""
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, _post_sync, url, body, tgt)
 
 
 async def fetch_all_data(target_date: str = None) -> dict:
     """
-    Tüm uç noktalardan bugüne veya belirtilen güne ait verileri çeker.
+    Fetch every data set for today or for the given day.
 
     Returns:
         {
@@ -159,7 +159,7 @@ async def fetch_all_data(target_date: str = None) -> dict:
     """
     tgt = await get_current_tgt()
     if not tgt:
-        logger.error("TGT mevcut değil — veri çekilemiyor.")
+        logger.error("No TGT available, cannot fetch data.")
         return {}
 
     start_date, end_date = _fetch_range(target_date)
@@ -168,41 +168,41 @@ async def fetch_all_data(target_date: str = None) -> dict:
     dpp_body = {"startDate": start_date, "endDate": end_date, "region": "TR1"}
     period_body = {"period": period}
 
-    logger.info("Veri çekiliyor — Tarih: %s", period)
+    logger.info("Fetching data for %s", period)
 
-    # 1 — Tahmini Tüketim
+    # 1: load estimation plan
     load_est = await _post(
         f"{EPIAS_BASE_URL}{EPIAS_LOAD_ESTIMATION_PATH}",
         date_body,
         tgt,
     )
-    logger.info("Tahmini Tüketim: %s", "OK" if load_est else "BAŞARISIZ")
+    logger.info("Load estimation plan: %s", "OK" if load_est else "FAILED")
 
-    # 2 — Gerçekleşen Tüketim
+    # 2: realtime consumption
     rt_consumption = await _post(
         f"{EPIAS_BASE_URL}{EPIAS_REALTIME_CONSUMPTION_PATH}",
         date_body,
         tgt,
     )
-    logger.info("Gerçekleşen Tüketim: %s", "OK" if rt_consumption else "BAŞARISIZ")
+    logger.info("Realtime consumption: %s", "OK" if rt_consumption else "FAILED")
 
-    # 3 — Gerçekleşen Üretim
+    # 3: realtime generation
     rt_generation = await _post(
         f"{EPIAS_BASE_URL}{EPIAS_REALTIME_GENERATION_PATH}",
         date_body,
         tgt,
     )
-    logger.info("Gerçekleşen Üretim: %s", "OK" if rt_generation else "BAŞARISIZ")
+    logger.info("Realtime generation: %s", "OK" if rt_generation else "FAILED")
 
-    # 3.5 — Kesinleşmiş Günlük Üretim Planı (KGÜP / DPP)
+    # 4: day-ahead production plan (DPP)
     dpp = await _post(
         f"{EPIAS_BASE_URL}{EPIAS_DPP_PATH}",
         dpp_body,
         tgt,
     )
-    logger.info("Üretim Planı (KGÜP/DPP): %s", "OK" if dpp else "BAŞARISIZ")
+    logger.info("Production plan (DPP): %s", "OK" if dpp else "FAILED")
 
-    # 4 — Arızalar / Kesintiler (Planlı + Plansız)
+    # 5: outages (planned + unplanned)
     planned_outage = await _post(
         f"{EPIAS_BASE_URL}{EPIAS_PLANNED_OUTAGE_PATH}",
         period_body,
@@ -214,18 +214,18 @@ async def fetch_all_data(target_date: str = None) -> dict:
         tgt,
     )
     logger.info(
-        "Arızalar — Planlı: %s, Plansız: %s",
-        "OK" if planned_outage else "BAŞARISIZ",
-        "OK" if unplanned_outage else "BAŞARISIZ",
+        "Outages: planned %s, unplanned %s",
+        "OK" if planned_outage else "FAILED",
+        "OK" if unplanned_outage else "FAILED",
     )
 
-    # 5 — Finansallar ve Dengeleme (Trading Terminal)
+    # 6: prices and balancing
     k_ptf = await _post(f"{EPIAS_BASE_URL}{EPIAS_KPTF_PATH}", date_body, tgt)
     smf = await _post(f"{EPIAS_BASE_URL}{EPIAS_SMF_PATH}", date_body, tgt)
     yat = await _post(f"{EPIAS_BASE_URL}{EPIAS_YAT_PATH}", date_body, tgt)
     yal = await _post(f"{EPIAS_BASE_URL}{EPIAS_YAL_PATH}", date_body, tgt)
     sys_dir = await _post(f"{EPIAS_BASE_URL}{EPIAS_SYSTEM_DIRECTION_PATH}", date_body, tgt)
-    logger.info("Finansallar (K.PTF / SMF / YAT / YAL / YÖN) Çekildi.")
+    logger.info("Prices and balancing (PTF / SMF / YAT / YAL / direction) fetched.")
 
     now_str = datetime.now(tz=TZ_ISTANBUL).isoformat()
 

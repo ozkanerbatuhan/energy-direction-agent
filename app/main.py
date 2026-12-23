@@ -1,9 +1,9 @@
 """
-main.py — FastAPI uygulaması, lifespan ve REST endpoint'leri.
+main.py: FastAPI application, lifespan and REST endpoints.
 
 Endpoints:
-  GET /api/v1/raw-data    → Son çekilen ham verileri döndürür.
-  GET /api/v1/prediction  → Son Delta ve System Direction sonucunu döndürür.
+  GET /api/v1/raw-data/{dataset}  → last fetched raw data set
+  GET /api/v1/prediction          → last delta and system direction forecast
 """
 
 import logging
@@ -21,7 +21,7 @@ from app.engine import calculate_daily_forecast
 from datetime import datetime
 
 # ──────────────────────────────────────────────
-# Loglama yapılandırması
+# Logging
 # ──────────────────────────────────────────────
 logging.basicConfig(
     level=logging.INFO,
@@ -38,43 +38,43 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
-    Uygulama başlarken:
-      1. İlk TGT'yi al (zorunlu await — token olmadan veri çekilemez)
-      2. Zamanlayıcıyı başlat
-      3. İlk veri çekme döngüsünü tetikle
-    Uygulama kapanırken:
-      Zamanlayıcıyı durdur.
+    On startup:
+      1. Get the first login ticket (TGT); awaited, because no data can be fetched without it
+      2. Start the scheduler
+      3. Run the first fetch cycle
+    On shutdown:
+      Stop the scheduler.
     """
-    logger.info("🚀 Uygulama başlatılıyor…")
+    logger.info("🚀 Starting the application…")
 
-    # 1 — İlk TGT'yi al (token hazır olana kadar bekle)
-    logger.info("İlk TGT alınıyor…")
+    # 1: get the first TGT (wait until the ticket is ready)
+    logger.info("Getting the first TGT…")
     await refresh_tgt()
 
-    # 2 — Zamanlayıcıyı başlat
+    # 2: start the scheduler
     start_scheduler()
 
-    # 3 — İlk veri çekme döngüsünü hemen tetikle
-    logger.info("İlk veri çekme döngüsü tetikleniyor…")
+    # 3: run the first fetch cycle right away
+    logger.info("Running the first fetch cycle…")
     await fetch_and_process()
 
-    logger.info("✅ Uygulama hazır — endpoint'ler aktif.")
+    logger.info("✅ Application ready, endpoints are active.")
     yield
 
     # Shutdown
-    logger.info("Uygulama kapatılıyor…")
+    logger.info("Shutting down…")
     stop_scheduler()
-    logger.info("👋 Uygulama durduruldu.")
+    logger.info("👋 Application stopped.")
 
 
 # ──────────────────────────────────────────────
-# FastAPI uygulaması
+# FastAPI application
 # ──────────────────────────────────────────────
 app = FastAPI(
-    title="EPİAŞ Enerji Yön Tahmini API",
+    title="EPİAŞ Energy Direction Forecast API",
     description=(
-        "Türkiye enerji piyasasında arz-talep dengesini izleyen "
-        "ve enerji açığı/fazlası tahmin eden MVP."
+        "Follows the supply and demand balance of the Turkish electricity market "
+        "and forecasts the energy deficit or surplus."
     ),
     version="1.0.0",
     lifespan=lifespan,
@@ -90,31 +90,31 @@ app.add_middleware(
 
 
 # ──────────────────────────────────────────────
-# Endpoint'ler
+# Endpoints
 # ──────────────────────────────────────────────
-@app.get("/api/v1/raw-data/{dataset}", tags=["Veri"])
+@app.get("/api/v1/raw-data/{dataset}", tags=["Data"])
 async def get_raw_dataset(dataset: str, date: str | None = None, refresh: bool = False):
     """
-    Belirli bir ham veri setini (örneğin 'load_estimation', 'finance' vb.) döndürür.
-    İsteğe bağlı ?date=YYYY-MM-DD ile spesifik tarihteki veriyi anlık çeker.
-    ?refresh=true ile önbelleği zorla yeniler.
+    Return one raw data set, for example 'load_estimation' or 'finance'.
+    ?date=YYYY-MM-DD returns the data of that day (fetched when it is not cached).
+    ?refresh=true ignores the cache.
     """
     try:
         if date and date != datetime.now(tz=TZ_ISTANBUL).strftime("%Y-%m-%d"):
-            # Tarih belirtilmişse ve bugün değilse, önce önbelleği kontrol et
-            logger.info(f"Tarihli (Geçmiş) raw-data isteği: {date} (Refresh: {refresh})")
+            # A past day: look in the cache first
+            logger.info(f"raw-data request for a past day: {date} (refresh: {refresh})")
             
             raw = None
             if not refresh:
                 raw = await read_history_cache(date)
             
             if not raw:
-                # Önbellekte yoksa API'den çek ve kaydet
-                logger.info(f"{date} için API'den taze veri çekiliyor...")
+                # Not cached: fetch it from the API and store it
+                logger.info(f"Fetching fresh data for {date}...")
                 raw = await fetch_all_data(target_date=date)
                 await write_history_cache(date, raw)
         else:
-            # Bugün için önbellekten oku
+            # Today: read the stored data
             store = await read_data()
             raw = store.get("raw_data")
         
@@ -135,31 +135,31 @@ async def get_raw_dataset(dataset: str, date: str | None = None, refresh: bool =
             
         return raw[dataset]
     except Exception:
-        logger.exception(f"raw-data/{dataset} endpoint hatası")
+        logger.exception(f"raw-data/{dataset} endpoint failed")
         return JSONResponse(
             status_code=500,
             content={"error": "Veri okunurken bir hata oluştu."},
         )
 
 
-@app.get("/api/v1/prediction", tags=["Tahmin"])
+@app.get("/api/v1/prediction", tags=["Forecast"])
 async def get_prediction(date: str | None = None, refresh: bool = False):
     """
-    Hesaplanan son Delta değerini ve Sistem Yönünü döndürür.
-    İsteğe bağlı ?date=YYYY-MM-DD ile spesifik tarihin tahminini anlık çeker.
-    ?refresh=true ile zorla baştan hesaplar.
+    Return the last forecast: delta and system direction for every hour.
+    ?date=YYYY-MM-DD calculates the forecast of that day.
+    ?refresh=true fetches the data again.
     """
     try:
         if date and date != datetime.now(tz=TZ_ISTANBUL).strftime("%Y-%m-%d"):
-            # Tarihli özel hesaplama yap, önce önbellek kontrol et
-            logger.info(f"Tarihli (Geçmiş) prediction isteği: {date} (Refresh: {refresh})")
+            # A past day: look in the cache first, then calculate
+            logger.info(f"prediction request for a past day: {date} (refresh: {refresh})")
             
             raw = None
             if not refresh:
                 raw = await read_history_cache(date)
             
             if not raw:
-                logger.info(f"{date} için API'den taze tahmin verisi çekiliyor...")
+                logger.info(f"Fetching fresh forecast data for {date}...")
                 raw = await fetch_all_data(target_date=date)
                 await write_history_cache(date, raw)
 
@@ -180,18 +180,18 @@ async def get_prediction(date: str | None = None, refresh: bool = False):
             )
         return prediction
     except Exception:
-        logger.exception("prediction endpoint hatası")
+        logger.exception("prediction endpoint failed")
         return JSONResponse(
             status_code=500,
             content={"error": "Tahmin okunurken bir hata oluştu."},
         )
 
 
-@app.get("/", tags=["Sağlık"])
+@app.get("/", tags=["Health"])
 async def health():
-    """Basit sağlık kontrolü."""
+    """Simple health check."""
     return {
         "status": "ok",
-        "service": "EPİAŞ Enerji Yön Tahmini API",
+        "service": "EPİAŞ Energy Direction Forecast API",
         "version": "1.0.0",
     }
