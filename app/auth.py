@@ -49,15 +49,15 @@ def _request_tgt_sync(username: str, password: str) -> str:
         timeout=15.0,
     )
 
+    # refresh_tgt logs these errors, so they must not quote the response:
+    # it can contain the user name or the ticket.
     if res.status not in (200, 201):
-        raise ValueError(
-            f"Could not get a TGT, HTTP {res.status}: {res.data.decode('utf-8', errors='replace')}"
-        )
+        raise ValueError(f"Could not get a TGT, HTTP {res.status}")
 
     res_data = res.data.decode("utf-8").strip()
 
     if res_data.startswith("TGT-"):
-        logger.info("Got a TGT (body): %s…", res_data[:25])
+        logger.info("Got a TGT (body).")
         return res_data
 
     # Sometimes it comes back in the Location header
@@ -65,10 +65,10 @@ def _request_tgt_sync(username: str, password: str) -> str:
     if location:
         tgt = location.rsplit("/", 1)[-1]
         if tgt.startswith("TGT-"):
-            logger.info("Got a TGT (Location): %s…", tgt[:25])
+            logger.info("Got a TGT (Location).")
             return tgt
 
-    raise ValueError(f"No TGT in the response, body: {res_data[:100]}")
+    raise ValueError(f"No TGT in the response, HTTP {res.status}")
 
 
 async def refresh_tgt() -> None:
