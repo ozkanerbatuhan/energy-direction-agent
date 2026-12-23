@@ -14,6 +14,18 @@ test("the newest hour is partial while EPİAŞ is still adding meters to it", ()
   assert.equal(rows[0].productionPlan, null);
 });
 
+test("a small part that is missing is noticed too, a normal step is not", () => {
+  const last = (values: number[]) => {
+    const plan = { items: values.map((_, h) => ({ date: at(h), lep: 35_000 })) };
+    const used = { items: values.map((consumption, h) => ({ date: at(h), consumption })) };
+    return energyRows(DATE, plan, used, null, null)[values.length - 1].partial;
+  };
+  assert.equal(last([31_800, 30_800, 27_600]), true);
+  assert.equal(last([31_800, 30_800]), false);
+  assert.equal(last([31_800]), false);
+  assert.equal(last([12_000]), true);
+});
+
 test("the production plan is read from the field EPİAŞ uses", () => {
   const rows = energyRows(DATE, null, null, { items: [{ date: at(5), toplam: 31_500 }] }, null);
   assert.equal(rows[5].productionPlan, 31_500);

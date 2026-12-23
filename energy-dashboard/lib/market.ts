@@ -23,8 +23,13 @@ export type EnergyRow = {
   partial: boolean;
 };
 
-/** The newest hour comes in piece by piece. Below this share of the plan it is not complete. */
-const PARTIAL_SHARE = 0.75;
+/**
+ * The newest hour comes in piece by piece, so it looks like a sudden drop. In 2026 the consumption,
+ * as a share of the load plan, fell by more than 5% from one hour to the next in under 1% of all hours.
+ */
+const NORMAL_STEP = 0.95;
+/** Smallest normal share of the plan, for the first hour of a day, which has no hour before it. */
+const SMALLEST_SHARE = 0.75;
 
 export function energyRows(
   date: string,
@@ -38,13 +43,17 @@ export function energyRows(
   const planned = dayValues(productionPlan, date, (i) => i.toplam);
   const made = dayValues(generation, date, (i) => i.total);
   const newest = used.findLastIndex((v) => v !== null);
+  const share = (hour: number) => (used[hour] && plan[hour] ? used[hour] / plan[hour] : null);
+  const before = share(newest - 1);
+  const newestShare = share(newest);
+  const isPartial = newestShare !== null && newestShare < (before ? before * NORMAL_STEP : SMALLEST_SHARE);
   return plan.map((load, hour) => ({
     hour,
     loadPlan: load,
     consumption: used[hour],
     productionPlan: planned[hour],
     generation: made[hour],
-    partial: hour === newest && load !== null && (used[hour] ?? 0) < load * PARTIAL_SHARE,
+    partial: hour === newest && isPartial,
   }));
 }
 
