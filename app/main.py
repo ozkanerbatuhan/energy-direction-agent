@@ -18,7 +18,7 @@ from app.scheduler import fetch_and_process, start_scheduler, stop_scheduler
 from app.storage import read_data, read_history_cache, write_history_cache
 from app.fetcher import fetch_all_data, TZ_ISTANBUL
 from app.engine import calculate_daily_forecast
-from datetime import datetime
+from datetime import datetime, timedelta
 
 # ──────────────────────────────────────────────
 # Logging
@@ -90,6 +90,52 @@ app.add_middleware(
 
 
 # ──────────────────────────────────────────────
+# Stored-data day checks
+# ──────────────────────────────────────────────
+def _today_istanbul() -> str:
+    return datetime.now(tz=TZ_ISTANBUL).strftime("%Y-%m-%d")
+
+
+def _forecast_day(prediction: dict) -> str | None:
+    """Day of the stored forecast in Istanbul time, or None when it cannot be read."""
+    calculated_at = prediction.get("calculated_at")
+    if isinstance(calculated_at, str) and calculated_at:
+        try:
+            moment = datetime.fromisoformat(calculated_at)
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=TZ_ISTANBUL)
+            return moment.astimezone(TZ_ISTANBUL).strftime("%Y-%m-%d")
+        except ValueError:
+            if len(calculated_at) >= 10:
+                return calculated_at[:10]
+    hours = prediction.get("hourly_predictions")
+    if isinstance(hours, list) and hours and isinstance(hours[0], dict):
+        hour = hours[0].get("hour")
+        if isinstance(hour, str) and len(hour) >= 10:
+            return hour[:10]
+    return None
+
+
+def _raw_day(raw: dict) -> str | None:
+    """Day of a stored raw-data fetch in Istanbul time, or None when it cannot be read."""
+    date_range = raw.get("date_range")
+    if isinstance(date_range, dict):
+        end = date_range.get("end")
+        if isinstance(end, str) and len(end) >= 10:
+            return end[:10]
+    fetched_at = raw.get("fetched_at")
+    if isinstance(fetched_at, str) and fetched_at:
+        try:
+            moment = datetime.fromisoformat(fetched_at)
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=TZ_ISTANBUL)
+            return moment.astimezone(TZ_ISTANBUL).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return None
+
+
+# ──────────────────────────────────────────────
 # Endpoints
 # ──────────────────────────────────────────────
 @app.get("/api/v1/raw-data/{dataset}", tags=["Data"])
@@ -117,6 +163,16 @@ async def get_raw_dataset(dataset: str, date: str | None = None, refresh: bool =
             # Today: read the stored data
             store = await read_data()
             raw = store.get("raw_data")
+            stored_day = _raw_day(raw) if isinstance(raw, dict) else None
+            if stored_day and stored_day != _today_istanbul():
+                logger.info("raw-data request for today, stored data is from %s", stored_day)
+                return JSONResponse(
+                    status_code=200,
+                    content={
+                        "status": "waiting",
+                        "message": "Bugünün verisi henüz gelmedi.",
+                    },
+                )
         
         if not raw:
             return JSONResponse(
@@ -169,6 +225,16 @@ async def get_prediction(date: str | None = None, refresh: bool = False):
         else:
             store = await read_data()
             prediction = store.get("prediction")
+            stored_day = _forecast_day(prediction) if isinstance(prediction, dict) else None
+            if stored_day and stored_day != _today_istanbul():
+                logger.info("prediction request for today, stored forecast is from %s", stored_day)
+                return JSONResponse(
+                    status_code=200,
+                    content={
+                        "status": "waiting",
+                        "message": "Bugünün tahmini henüz hazırlanmadı.",
+                    },
+                )
 
         if not prediction:
             return JSONResponse(
