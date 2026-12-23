@@ -11,6 +11,7 @@ import os
 import time
 from pathlib import Path
 
+from app import config
 from app.config import settings
 
 logger = logging.getLogger(__name__)
@@ -93,7 +94,7 @@ async def write_data(data: dict) -> None:
 
 def _history_dir() -> Path:
     """Folder for the data of past days."""
-    path = Path("data/history")
+    path = config.BASE_DIR / "data" / "history"
     path.mkdir(parents=True, exist_ok=True)
     return path
 

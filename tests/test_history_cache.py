@@ -6,8 +6,21 @@ from pathlib import Path
 from unittest import IsolatedAsyncioTestCase
 from unittest.mock import patch
 
-from app import storage
+from app import config, storage
 
+def test_history_dir_is_independent_of_working_directory(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "BASE_DIR", tmp_path)
+
+    other_dir = tmp_path / "other"
+    other_dir.mkdir()
+
+    monkeypatch.chdir(tmp_path)
+    first_path = storage._history_dir().resolve()
+
+    monkeypatch.chdir(other_dir)
+    second_path = storage._history_dir().resolve()
+
+    assert first_path == second_path == tmp_path / "data" / "history"
 
 class HistoryCacheTests(IsolatedAsyncioTestCase):
     def setUp(self):
