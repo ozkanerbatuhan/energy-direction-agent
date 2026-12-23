@@ -164,7 +164,7 @@ function Select({ label, value, onChange, options }: SelectProps) {
 /** Notifications start only when the reader asks for them, and only for cuts that appear after that. */
 function Notifications({ rows, m, f }: { rows: OutageRow[]; m: Messages; f: Format }) {
   const [on, setOn] = useState(false);
-  const [blocked, setBlocked] = useState(false);
+  const [problem, setProblem] = useState<"blocked" | "unsupported" | null>(null);
   const seen = useRef<Set<number>>(new Set());
 
   useEffect(() => {
@@ -181,10 +181,15 @@ function Notifications({ rows, m, f }: { rows: OutageRow[]; m: Messages; f: Form
 
   async function toggle() {
     if (on) return setOn(false);
-    // Android browsers have the class but throw when a page uses it without a service worker
-    const allowed = "Notification" in window && (await Notification.requestPermission()) === "granted";
-    setBlocked(!allowed);
-    if (!allowed) return;
+    if (!("Notification" in window)) return setProblem("unsupported");
+    if ((await Notification.requestPermission()) !== "granted") return setProblem("blocked");
+    try {
+      new Notification(m.title, { body: m.outages.notifyHelp, icon: "/icon.png" });
+    } catch {
+      // Android browsers have the class, but it throws when a page uses it without a service worker
+      return setProblem("unsupported");
+    }
+    setProblem(null);
     seen.current = new Set(rows.map((r) => r.id));
     setOn(true);
   }
@@ -195,9 +200,11 @@ function Notifications({ rows, m, f }: { rows: OutageRow[]; m: Messages; f: Form
         {on ? <BellOff className="size-4" aria-hidden="true" /> : <Bell className="size-4" aria-hidden="true" />}
         {on ? m.outages.notifyOff : m.outages.notifyOn}
       </button>
-      {(on || blocked) && (
+      {(on || problem) && (
         <p className="max-w-xs text-sm text-ink-2" role="status">
-          {blocked ? m.outages.notifyBlocked : m.outages.notifyHelp}
+          {problem === "blocked" && m.outages.notifyBlocked}
+          {problem === "unsupported" && m.outages.notifyUnsupported}
+          {!problem && m.outages.notifyHelp}
         </p>
       )}
     </div>

@@ -184,6 +184,7 @@ export const en = {
     notifyOff: "Stop the notifications",
     notifyHelp: "Works while this page is open, for cuts of 1,000 subscribers or more.",
     notifyBlocked: "Notifications are blocked in the browser settings.",
+    notifyUnsupported: "This browser cannot show notifications of a web page.",
     notifyTitle: (place: string) => `Large power cut: ${place}`,
     notifyBody: (subscribers: string, reason: string) => `${subscribers} subscribers. ${reason}`,
   },

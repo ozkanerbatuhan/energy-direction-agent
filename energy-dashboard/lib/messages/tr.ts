@@ -184,6 +184,7 @@ export const tr: Messages = {
     notifyOff: "Bildirimleri kapat",
     notifyHelp: "Bu sayfa açıkken, 1.000 ve üzeri abonelik kesintiler için çalışır.",
     notifyBlocked: "Bildirimler tarayıcı ayarlarında kapalı.",
+    notifyUnsupported: "Bu tarayıcı web sayfasından bildirim gösteremiyor.",
     notifyTitle: (place) => `Büyük kesinti: ${place}`,
     notifyBody: (subscribers, reason) => `${subscribers} abone. ${reason}`,
   },
