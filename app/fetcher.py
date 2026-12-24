@@ -16,7 +16,8 @@ import asyncio
 import json
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from zoneinfo import ZoneInfo
 
 import urllib3
@@ -45,6 +46,8 @@ TZ_ISTANBUL = ZoneInfo("Europe/Istanbul")
 # Retry settings
 MAX_RETRIES = 3
 RETRY_BACKOFF = 2  # seconds
+RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
+MAX_RETRY_WAIT = 30  # seconds, also caps a Retry-After header
 
 
 def _fetch_range(target_date: str = None) -> tuple[str, str]:
@@ -86,10 +89,31 @@ def _today_period(target_date: str = None) -> str:
     return raw[:-2] + ":" + raw[-2:]
 
 
+def _retry_wait(headers, attempt: int) -> float:
+    """Seconds to wait before the next attempt, honouring Retry-After."""
+    retry_after = headers.get("Retry-After") if headers else None
+    if retry_after is not None:
+        try:
+            wait = float(retry_after)
+        except ValueError:
+            try:
+                when = parsedate_to_datetime(retry_after)
+            except (TypeError, ValueError):
+                when = None
+            if when is not None:
+                if when.tzinfo is None:
+                    when = when.replace(tzinfo=timezone.utc)
+                wait = (when - datetime.now(timezone.utc)).total_seconds()
+            else:
+                wait = RETRY_BACKOFF * attempt
+        return min(max(wait, 0.0), MAX_RETRY_WAIT)
+    return RETRY_BACKOFF * attempt
+
+
 def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
     """
     Send a synchronous POST request to the EPİAŞ API with urllib3.
-    Retries on connection errors.
+    Retries on connection errors and on retryable HTTP statuses (429, 5xx).
     """
     http = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     headers = {
@@ -110,16 +134,15 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
             if res.status in (200, 201):
                 return json.loads(res.data.decode("utf-8"))
 
-            # 4xx/5xx: log it and return without a retry
+            # Log the error; retryable statuses are tried again below
             err_text = res.data.decode("utf-8", errors="replace")[:500]
             logger.warning(
                 "API error response (HTTP %d): %s: %s",
                 res.status, url, err_text,
             )
-            # Try again on server errors such as 408 / 502 / 503 / 504
-            if res.status in (408, 502, 503, 504) and attempt < MAX_RETRIES:
-                wait = RETRY_BACKOFF * attempt
-                logger.info("Retrying (%d/%d) in %d s…", attempt, MAX_RETRIES, wait)
+            if res.status in RETRY_STATUSES and attempt < MAX_RETRIES:
+                wait = _retry_wait(res.headers, attempt)
+                logger.info("Retrying (%d/%d) in %g s…", attempt, MAX_RETRIES, wait)
                 time.sleep(wait)
                 continue
             return None
