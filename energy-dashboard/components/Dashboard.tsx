@@ -67,7 +67,7 @@ export default function Dashboard({ initialLang, initialDate, initialView, serve
   }
 
   const calculatedAt = isToday ? prediction.data?.calculated_at : undefined;
-  // A finished day does not change any more, and fetching it again costs EPİAŞ dozens of requests
+  // A finished day does not change any more
   const canRefresh =
     view === "forecast" &&
     prediction.data !== null &&
@@ -133,7 +133,7 @@ export default function Dashboard({ initialLang, initialDate, initialView, serve
             type="button"
             className="control"
             disabled={prediction.refreshing}
-            onClick={() => prediction.reload(!isToday)}
+            onClick={prediction.reload}
           >
             {prediction.refreshing ? m.toolbar.refreshing : m.toolbar.refresh}
           </button>

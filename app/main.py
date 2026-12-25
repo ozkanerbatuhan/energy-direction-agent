@@ -15,10 +15,11 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import refresh_tgt
 from app.scheduler import fetch_and_process, start_scheduler, stop_scheduler
-from app.storage import is_day_complete, read_data, read_history_cache, write_history_cache
-from app.fetcher import fetch_all_data, TZ_ISTANBUL
+from app.history import FetchLimitReached, load_past_day
+from app.storage import is_day_complete, read_data
+from app.fetcher import TZ_ISTANBUL
 from app.engine import calculate_daily_forecast
-from datetime import datetime, timedelta
+from datetime import date as calendar_date, datetime
 
 # ──────────────────────────────────────────────
 # Logging
@@ -96,6 +97,18 @@ def _today_istanbul() -> str:
     return datetime.now(tz=TZ_ISTANBUL).strftime("%Y-%m-%d")
 
 
+def _is_valid_day(date: str, today: str) -> bool:
+    """
+    True for a real calendar day in the form YYYY-MM-DD that is not after today.
+    Other spellings such as 2026-1-5 would be fetched again on every request, because the
+    cache does not know them.
+    """
+    try:
+        return calendar_date.fromisoformat(date).isoformat() == date and date <= today
+    except ValueError:
+        return False
+
+
 def _forecast_day(prediction: dict) -> str | None:
     """Day of the stored forecast in Istanbul time, or None when it cannot be read."""
     calculated_at = prediction.get("calculated_at")
@@ -140,11 +153,27 @@ CACHE_NO_STORE = "no-store"
 _NO_STORE_HEADERS = {"Cache-Control": CACHE_NO_STORE}
 
 
-def _cache_control(date: str | None, raw: dict | None, refresh: bool, today: str) -> str:
-    """Allow short browser caching only for complete past days without refresh=true."""
-    if not refresh and date and date < today and is_day_complete(date, raw):
+def _cache_control(date: str | None, raw: dict | None, today: str) -> str:
+    """Allow short browser caching only for complete past days."""
+    if date and date < today and is_day_complete(date, raw):
         return CACHE_COMPLETE_DAY
     return CACHE_NO_STORE
+
+
+def _invalid_day_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=400,
+        content={"error": "Tarih YYYY-AA-GG biçiminde olmalı ve bugünden sonra olmamalı."},
+        headers=_NO_STORE_HEADERS,
+    )
+
+
+def _limit_response(limit: FetchLimitReached) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"error": "Son bir saatte çok fazla geçmiş gün istendi. Biraz sonra tekrar dene."},
+        headers={**_NO_STORE_HEADERS, "Retry-After": str(limit.retry_after)},
+    )
 
 
 # ──────────────────────────────────────────────
@@ -155,28 +184,17 @@ async def get_raw_dataset(
     dataset: str,
     response: Response,
     date: str | None = None,
-    refresh: bool = False,
 ):
     """
     Return one raw data set, for example 'load_estimation' or 'finance'.
     ?date=YYYY-MM-DD returns the data of that day (fetched when it is not cached).
-    ?refresh=true ignores the cache.
     """
     try:
         today = _today_istanbul()
+        if date and not _is_valid_day(date, today):
+            return _invalid_day_response()
         if date and date != today:
-            # A past day: look in the cache first
-            logger.info(f"raw-data request for a past day: {date} (refresh: {refresh})")
-            
-            raw = None
-            if not refresh:
-                raw = await read_history_cache(date)
-            
-            if not raw:
-                # Not cached: fetch it from the API and store it
-                logger.info(f"Fetching fresh data for {date}...")
-                raw = await fetch_all_data(target_date=date)
-                await write_history_cache(date, raw)
+            raw = await load_past_day(date)
         else:
             # Today: read the stored data
             store = await read_data()
@@ -210,8 +228,10 @@ async def get_raw_dataset(
                 headers=_NO_STORE_HEADERS,
             )
 
-        response.headers["Cache-Control"] = _cache_control(date, raw, refresh, today)
+        response.headers["Cache-Control"] = _cache_control(date, raw, today)
         return raw[dataset]
+    except FetchLimitReached as limit:
+        return _limit_response(limit)
     except Exception:
         logger.exception(f"raw-data/{dataset} endpoint failed")
         return JSONResponse(
@@ -225,28 +245,18 @@ async def get_raw_dataset(
 async def get_prediction(
     response: Response,
     date: str | None = None,
-    refresh: bool = False,
 ):
     """
     Return the last forecast: delta and system direction for every hour.
     ?date=YYYY-MM-DD calculates the forecast of that day.
-    ?refresh=true fetches the data again.
     """
     try:
         today = _today_istanbul()
+        if date and not _is_valid_day(date, today):
+            return _invalid_day_response()
         raw = None
         if date and date != today:
-            # A past day: look in the cache first, then calculate
-            logger.info(f"prediction request for a past day: {date} (refresh: {refresh})")
-            
-            if not refresh:
-                raw = await read_history_cache(date)
-            
-            if not raw:
-                logger.info(f"Fetching fresh forecast data for {date}...")
-                raw = await fetch_all_data(target_date=date)
-                await write_history_cache(date, raw)
-
+            raw = await load_past_day(date)
             if not raw:
                 return JSONResponse(
                     status_code=404,
@@ -278,8 +288,10 @@ async def get_prediction(
                 },
                 headers=_NO_STORE_HEADERS,
             )
-        response.headers["Cache-Control"] = _cache_control(date, raw, refresh, today)
+        response.headers["Cache-Control"] = _cache_control(date, raw, today)
         return prediction
+    except FetchLimitReached as limit:
+        return _limit_response(limit)
     except Exception:
         logger.exception("prediction endpoint failed")
         return JSONResponse(
