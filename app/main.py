@@ -39,10 +39,13 @@ logger = logging.getLogger(__name__)
 # ──────────────────────────────────────────────
 async def _initial_fetch() -> None:
     """Get the first login ticket (TGT), then run the first fetch cycle."""
-    logger.info("Getting the first TGT…")
-    await refresh_tgt()
-    logger.info("Running the first fetch cycle…")
-    await fetch_and_process()
+    try:
+        logger.info("Getting the first TGT…")
+        await refresh_tgt()
+        logger.info("Running the first fetch cycle…")
+        await fetch_and_process()
+    except Exception:
+        logger.exception("Initial fetch failed; the regular job will try again.")
 
 
 @asynccontextmanager
@@ -66,6 +69,7 @@ async def lifespan(app: FastAPI):
     # Shutdown
     logger.info("Shutting down…")
     initial_fetch.cancel()
+    await asyncio.gather(initial_fetch, return_exceptions=True)
     stop_scheduler()
     logger.info("👋 Application stopped.")
 
