@@ -1,7 +1,7 @@
 "use client";
 
 import type { Prediction } from "@/lib/api";
-import { mostlyMissing, toHour } from "@/lib/forecast";
+import { MODEL_INPUTS, mostlyMissing, toHour } from "@/lib/forecast";
 import type { ApiState } from "@/lib/hooks";
 import type { Format, Messages } from "@/lib/i18n";
 import { hourKey } from "@/lib/time";
@@ -34,7 +34,7 @@ export default function ForecastView({ state, date, now, isToday, m, f }: Props)
       <Summary hours={hours} nowHour={nowHour} date={date} m={m} f={f} />
       <DirectionChart hours={hours} nowHour={nowHour} m={m} f={f} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <HourTable hours={hours} nowHour={nowHour} m={m} f={f} />
+        <HourTable hours={hours} nowHour={nowHour} m={m} f={f} inputCount={state.data.model?.input_count ?? MODEL_INPUTS} />
         <div className="grid gap-4">
           {state.data.model && <ModelCard model={state.data.model} m={m} f={f} />}
           <Glossary m={m} />
