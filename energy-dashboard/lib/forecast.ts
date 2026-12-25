@@ -69,8 +69,14 @@ export function strengthOf(confidence: number | null): Strength {
   return confidence < 0.7 ? "likely" : "veryLikely";
 }
 
-/** Number of inputs of the trained model, see app/features.py */
-export const MODEL_INPUTS = 31;
+/** "3 / 31" when the API sends the model input count, else just "3". */
+export const missingInputsLabel = (missing: number, total: number | null): string =>
+  total === null ? `${missing}` : `${missing} / ${total}`;
+
+/** With more than a third of the inputs missing, the forecast says little.
+ * Older backends do not send the total, so fall back to 10 there. */
+export const manyMissingInputs = (missing: number, total: number | null): boolean =>
+  missing > (total === null ? 10 : total / 3);
 
 /** With this many inputs missing, the forecast says little. */
 export const MANY_MISSING = 10;
