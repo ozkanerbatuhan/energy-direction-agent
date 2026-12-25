@@ -2,8 +2,8 @@
 engine.py: hourly deficit / surplus forecast for the Turkish grid.
 
 The target is the realized net balancing instruction of EPİAŞ (YAL - YAT, up minus down):
-    Net > 0  →  AÇIK (DEFICIT)   TEİAŞ ordered up-regulation
-    Net < 0  →  FAZLA (SURPLUS)  TEİAŞ ordered down-regulation
+    Net > 0  →  deficit  TEİAŞ ordered up-regulation
+    Net < 0  →  surplus  TEİAŞ ordered down-regulation
 The direction and the deficit probability come from the logistic regression in app/model.py.
 Without model.json the forecast falls back to the mean net value of the same hour over the last
 BASELINE_DAYS days. The physical deviation and the outages are for information only.
@@ -135,10 +135,10 @@ def _calculate_outage_mw(outages: dict | None, hour_key: str) -> float:
 
 def _get_direction(delta: float) -> str:
     if delta > 0:
-        return "AÇIK (DEFICIT)"
+        return "deficit"
     elif delta < 0:
-        return "FAZLA (SURPLUS)"
-    return "DENGEDE (BALANCED)"
+        return "surplus"
+    return "balanced"
 
 
 def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | None:
@@ -230,8 +230,8 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
         lep_val = _find_value(load_items, t_key, ["lep", "llesValue", "value"])
         dpp_val = _find_value(dpp_items, t_key, ["toplam", "total", "value"])
 
-        reason = f"Son {baseline_counts[hour_str]} gün bu saat: ort. {abs(round(base))} MWh " + (
-            "açık" if base > 0 else "fazla" if base < 0 else "denge")
+
+
 
         prob = None
         horizon = None
@@ -243,7 +243,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
             prob, missing = predict_proba(model, features(S, t, horizon))
             # Direction from the model, size from the mean |net| of this hour over the last 7 days
             forecast = (2 * prob - 1) * magnitudes_mw[hour_str]
-            reason = f"Açık olasılığı %{round(prob * 100)} ({horizon} sa önceden) | " + reason
+
 
         hourly_predictions.append({
             "hour": t_key,
@@ -267,7 +267,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
                 "physical_mw": round(physical, 2) if physical is not None else None,
                 "outage_mw": round(outage, 2),
             },
-            "reasoning": reason,
+
         })
 
     return {
