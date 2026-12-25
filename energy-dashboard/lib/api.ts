@@ -22,6 +22,7 @@ export type ApiHour = {
 
 export type ModelInfo = {
   trained_at: string;
+  input_count?: number;
   walk_forward_accuracy: number;
   baseline_accuracy?: number | null;
   accuracy_by_confidence?: { from: number; to: number; n: number; accuracy: number }[];
