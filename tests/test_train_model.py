@@ -63,7 +63,7 @@ def _history(target, *, as_of=None):
 
 @pytest.mark.parametrize("k", train.HORIZONS)
 def test_training_inputs_ignore_unpublished_observations(monkeypatch, k):
-    target = datetime(2026, 1, 10, 12
+    target = datetime(2026, 1, 10, 12)
     cutoff = target - timedelta(hours=k)
 
     monkeypatch.setattr(train, "HORIZONS", [k])
