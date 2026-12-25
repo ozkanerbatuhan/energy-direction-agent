@@ -104,7 +104,7 @@ def test_raw_data_falls_back_to_fetched_at_when_date_range_is_missing(monkeypatc
 
 
 def test_past_day_cache_path_is_unchanged(monkeypatch):
-    cached = {"load_estimation": {"items": [7]}, "date_range": {"end": "2026-12-10T00:00:00+03:00"}}
+    cached = {"realtime_consumption": [1], "load_estimation": {"items": [7]}, "date_range": {"end": "2026-12-10T00:00:00+03:00"}}
     monkeypatch.setattr(history, "read_history_cache", AsyncMock(return_value=cached))
     response = client.get("/api/v1/raw-data/load_estimation?date=2026-12-10")
     assert response.status_code == 200
