@@ -4,7 +4,7 @@ train_model.py: retrains app/model.json.
     python scripts/train_model.py                    # fetches 1 Jan until today from EPİAŞ
     python scripts/train_model.py --cache hist.json  # saves the fetched data / reads it if present
 
-Needs numpy and scikit-learn (only for training, the backend does not use them) and an EPİAŞ
+Needs numpy and scikit-learn >= 1.10 (only for training, the backend does not use them) and an EPİAŞ
 account in .env. Retraining once a month is enough; the share of deficit hours moves from month
 to month.
 """
@@ -77,7 +77,7 @@ def rows(S, hours):
 
 def fit(X, y):
     sc = StandardScaler().fit(X)
-    lr = LogisticRegression(max_iter=5000, C=C_REG).fit(sc.transform(X), y)
+    lr = LogisticRegression(max_iter=5000, alpha=1 / C_REG).fit(sc.transform(X), y)
     return sc, lr
 
 
