@@ -13,7 +13,7 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.model import build_series, load_model, predict_proba
+from app.model import build_series, features, load_model, predict_proba
 
 logger = logging.getLogger(__name__)
 
