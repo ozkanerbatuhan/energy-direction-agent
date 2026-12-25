@@ -6,6 +6,7 @@ Endpoints:
   GET /api/v1/prediction          → last delta and system direction forecast
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -36,34 +37,35 @@ logger = logging.getLogger(__name__)
 # ──────────────────────────────────────────────
 # Lifespan (startup / shutdown)
 # ──────────────────────────────────────────────
+async def _initial_fetch() -> None:
+    """Get the first login ticket (TGT), then run the first fetch cycle."""
+    logger.info("Getting the first TGT…")
+    await refresh_tgt()
+    logger.info("Running the first fetch cycle…")
+    await fetch_and_process()
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
     On startup:
-      1. Get the first login ticket (TGT); awaited, because no data can be fetched without it
-      2. Start the scheduler
-      3. Run the first fetch cycle
+      1. Start the scheduler
+      2. Get the first TGT and run the first fetch cycle in the background, so the
+         endpoints answer while EPİAŞ is still being fetched
     On shutdown:
       Stop the scheduler.
     """
     logger.info("🚀 Starting the application…")
 
-    # 1: get the first TGT (wait until the ticket is ready)
-    logger.info("Getting the first TGT…")
-    await refresh_tgt()
-
-    # 2: start the scheduler
     start_scheduler()
-
-    # 3: run the first fetch cycle right away
-    logger.info("Running the first fetch cycle…")
-    await fetch_and_process()
+    initial_fetch = asyncio.create_task(_initial_fetch())
 
     logger.info("✅ Application ready, endpoints are active.")
     yield
 
     # Shutdown
     logger.info("Shutting down…")
+    initial_fetch.cancel()
     stop_scheduler()
     logger.info("👋 Application stopped.")
 
