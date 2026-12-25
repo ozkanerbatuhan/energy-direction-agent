@@ -13,7 +13,7 @@ import logging
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from app.model import FEATURES, build_series, features, load_model, predict_proba
+from app.model import build_series, load_model, predict_proba
 
 logger = logging.getLogger(__name__)
 
@@ -271,7 +271,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
         })
 
     return {
-        "model": {"type": model["type"], "trained_at": model["trained_at"], "input_count": len(FEATURES),
+        "model": {"type": model["type"], "trained_at": model["trained_at"], "input_count": len(model["features"]),
                   "walk_forward_accuracy": model["walk_forward"]["model"],
                   "baseline_accuracy": model["walk_forward"].get("net7_baseline"),
                   "accuracy_by_confidence": model["walk_forward"].get("by_confidence", [])} if model else None,
