@@ -179,6 +179,12 @@ def _limit_response(limit: FetchLimitReached) -> JSONResponse:
 # ──────────────────────────────────────────────
 # Endpoints
 # ──────────────────────────────────────────────
+_RAW_DATASETS = (
+    "load_estimation", "realtime_consumption", "realtime_generation",
+    "outages", "dpp", "finance",
+)
+
+
 @app.get("/api/v1/raw-data/{dataset}", tags=["Data"])
 async def get_raw_dataset(
     dataset: str,
@@ -186,9 +192,16 @@ async def get_raw_dataset(
     date: str | None = None,
 ):
     """
-    Return one raw data set, for example 'load_estimation' or 'finance'.
+    Return one raw data set. fetched_at and date_range are metadata, not datasets.
     ?date=YYYY-MM-DD returns the data of that day (fetched when it is not cached).
     """
+    if dataset not in _RAW_DATASETS:
+        return JSONResponse(
+            status_code=404,
+            content={"error": f"Geçerli veri setleri: {', '.join(_RAW_DATASETS)}"},
+            headers=_NO_STORE_HEADERS,
+        )
+
     try:
         today = _today_istanbul()
         if date and not _is_valid_day(date, today):
