@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Outage } from "./api.ts";
-import { isOngoing, outageRows, reasonOf, selectOutages } from "./outages.ts";
+import { isOngoing, outageRows, reasonOf, readOutageFilters, selectOutages, writeOutageFilters } from "./outages.ts";
 
 const cut = (id: number, province: string, effectedSubscribers: number | null, hourlyLoadAvg: number | null): Outage => ({
   id,
@@ -40,4 +40,23 @@ test("a reason that is only a dash is no reason", () => {
 
 test("a missing list is an empty list", () => {
   assert.deepEqual(outageRows({ planned: null }), []);
+});
+
+test("power-cut filters round-trip through the address", () => {
+  const params = new URLSearchParams("date=2026-12-24&view=outages");
+  writeOutageFilters(params, { kind: "unplanned", province: "İZMİR", order: "start" });
+  assert.equal(params.get("date"), "2026-12-24");
+  assert.deepEqual(readOutageFilters(params), { kind: "unplanned", province: "İZMİR", order: "start" });
+});
+
+test("the default power-cut filters stay out of the address", () => {
+  const params = new URLSearchParams("kind=planned&province=ANKARA&order=load");
+  writeOutageFilters(params, { kind: "all", province: "", order: "subscribers" });
+  assert.equal(params.toString(), "");
+  assert.deepEqual(readOutageFilters(params), { kind: "all", province: "", order: "subscribers" });
+});
+
+test("unknown power-cut filter values fall back to the defaults", () => {
+  const params = new URLSearchParams("kind=banana&order=sideways");
+  assert.deepEqual(readOutageFilters(params), { kind: "all", province: "", order: "subscribers" });
 });
