@@ -2,12 +2,12 @@
 
 import { Check, ChevronDown, X } from "lucide-react";
 import { Fragment, useState } from "react";
-import type { Hour } from "@/lib/forecast";
+import { missingInputsLabel, type Hour } from "@/lib/forecast";
 import type { Format, Messages } from "@/lib/i18n";
 import { hourLabel } from "@/lib/time";
 import { DirectionLabel } from "./ui";
 
-type Props = { hours: Hour[]; nowHour: number | null; m: Messages; f: Format; inputCount: number };
+type Props = { hours: Hour[]; nowHour: number | null; m: Messages; f: Format; inputCount: number | null };
 
 function Result({ hour, m }: { hour: Hour; m: Messages }) {
   if (hour.actual === null) return <span className="text-ink-3">{m.table.pending}</span>;
@@ -20,7 +20,7 @@ function Result({ hour, m }: { hour: Hour; m: Messages }) {
   );
 }
 
-function Details({ hour, m, f, inputCount }: { hour: Hour; m: Messages; f: Format; inputCount: number }) {
+function Details({ hour, m, f, inputCount }: { hour: Hour; m: Messages; f: Format; inputCount: number | null }) {
   const { source } = hour;
   const why = source.reason_parts;
   const energy = (value: number | null) => (value === null ? m.table.unknown : `${f.signed(value)} MWh`);
@@ -32,7 +32,7 @@ function Details({ hour, m, f, inputCount }: { hour: Hour; m: Messages; f: Forma
     [m.table.outages, f.load(source.outage_mw * 1000)],
   ];
   if (why.horizon_h) rows.push([m.table.horizon, m.table.hours(why.horizon_h)]);
-  if (why.missing_features) rows.push([m.table.missing, `${why.missing_features} / ${inputCount}`]);
+  if (why.missing_features) rows.push([m.table.missing, missingInputsLabel(why.missing_features, inputCount)]);
   return (
     <dl className="grid gap-x-8 gap-y-1 px-4 pt-1 pb-4 text-sm sm:grid-cols-2 sm:px-5">
       {rows.map(([name, value]) => (
