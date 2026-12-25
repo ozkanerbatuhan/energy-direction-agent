@@ -160,7 +160,7 @@ export default function Dashboard({ initialLang, initialDate, initialView, initi
           </>
         )}
         {view === "market" && <MarketView key={date} date={date} isToday={isToday} pollMs={pollMs} m={m} f={f} />}
-        {view === "outages" && <OutagesView key={date} date={date} now={now} isToday={isToday} m={m} f={f} />}
+        {view === "outages" && <OutagesView key={date} date={date} now={now} isToday={isToday} m={m} f={f} filters={outageFilters} onFiltersChange={changeOutageFilters} />}
       </main>
 
       <footer className="flex flex-wrap justify-between gap-x-8 gap-y-2 border-t border-line py-6 text-sm text-ink-2">
