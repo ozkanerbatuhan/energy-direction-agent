@@ -27,7 +27,7 @@ def no_trained_model(monkeypatch):
     monkeypatch.setattr(engine, "load_model", lambda: None)
 
 
-@pytest.mark.parametrize(("delta", "expected"), [(10, "AÇIK (DEFICIT)"), (-10, "FAZLA (SURPLUS)"), (0, "DENGEDE (BALANCED)")])
+@pytest.mark.parametrize(("delta", "expected"), [(10, "deficit"), (-10, "surplus"), (0, "balanced")])
 def test_get_direction_from_signed_delta(delta, expected):
     assert engine._get_direction(delta) == expected
 
@@ -83,7 +83,9 @@ def test_empty_input_yields_24_balanced_zero_forecasts():
     assert [p["hour"] for p in predictions] == [f"2026-12-22T{h:02d}" for h in range(24)]
     for prediction in predictions:
         assert prediction["forecast_delta_mw"] == 0
-        assert prediction["forecast_direction"] == "DENGEDE (BALANCED)"
+        
+        assert prediction["forecast_direction"] == "balanced"         
+        assert "reasoning" not in prediction
         assert prediction["deficit_probability"] is None
         assert prediction["reason_parts"]["baseline_mw"] == 0
         assert prediction["reason_parts"]["baseline_days"] == 0
@@ -101,14 +103,14 @@ def test_baseline_fallback_averages_same_hour_of_past_week():
     assert result["historical_baselines_mw"] == {f"{h:02d}": 40.0 for h in range(24)}
     for prediction in result["hourly_predictions"]:
         assert prediction["forecast_delta_mw"] == 40.0
-        assert prediction["forecast_direction"] == "AÇIK (DEFICIT)"
+        assert prediction["forecast_direction"] == "deficit"
         assert prediction["deficit_probability"] is None
         assert prediction["reason_parts"]["baseline_days"] == 7
 
 
 def test_negative_baseline_is_surplus():
     result = engine.calculate_daily_forecast(_raw_with_history([-10] * 7), TARGET)
-    assert {p["forecast_direction"] for p in result["hourly_predictions"]} == {"FAZLA (SURPLUS)"}
+    assert {p["forecast_direction"] for p in result["hourly_predictions"]} == {"surplus"}
     assert {p["forecast_delta_mw"] for p in result["hourly_predictions"]} == {-10.0}
 
 
@@ -131,7 +133,7 @@ def test_model_probability_scales_forecast_by_magnitude(monkeypatch):
     for prediction in result["hourly_predictions"]:
         assert prediction["forecast_delta_mw"] == pytest.approx(200 / 7, abs=0.01)
         assert prediction["deficit_probability"] == 0.75
-        assert prediction["forecast_direction"] == "AÇIK (DEFICIT)"
+        assert prediction["forecast_direction"] == "deficit"
         assert prediction["reason_parts"]["baseline_mw"] == 0
 
 
