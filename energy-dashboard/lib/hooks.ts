@@ -31,8 +31,7 @@ export type ApiState<T> = {
   loading: boolean;
   /** The reader pressed refresh and the answer is not here yet. */
   refreshing: boolean;
-  /** force: ask the server to fetch from EPİAŞ again instead of answering from its cache */
-  reload: (force?: boolean) => void;
+  reload: () => void;
 };
 
 /**
@@ -41,11 +40,7 @@ export type ApiState<T> = {
  */
 export function useApi<T>(path: string | null, pollMs?: number): ApiState<T> {
   const [result, setResult] = useState<Result<T> | null>(null);
-  const [request, setRequest] = useState<{ id: number; path: string | null; force: boolean }>({
-    id: 0,
-    path: null,
-    force: false,
-  });
+  const [request, setRequest] = useState<{ id: number; path: string | null }>({ id: 0, path: null });
   const [answered, setAnswered] = useState(0);
   const lastAnswered = useRef(0);
 
@@ -59,10 +54,9 @@ export function useApi<T>(path: string | null, pollMs?: number): ApiState<T> {
     let dueAt = 0;
     let failures = 0;
 
-    async function load(force: boolean) {
+    async function load() {
       dueAt = 0;
-      const url = force ? `${path}${path!.includes("?") ? "&" : "?"}refresh=true` : path!;
-      const { data, error } = await fetchJson<T>(url, controller.signal);
+      const { data, error } = await fetchJson<T>(path!, controller.signal);
       if (controller.signal.aborted) return;
       if (data !== null && !pollMs) loaded.set(path!, data);
       setResult((old) => ({ path: path!, data: data ?? (old?.path === path ? old.data : null), error }));
@@ -85,12 +79,12 @@ export function useApi<T>(path: string | null, pollMs?: number): ApiState<T> {
     function runIfVisible() {
       if (dueAt && Date.now() >= dueAt - 50 && !document.hidden) {
         clearTimeout(timer);
-        void load(false);
+        void load();
       }
     }
 
-    if (asked || pollMs) void load(asked && request.force);
-    else timer = setTimeout(() => void load(false), SETTLE_MS);
+    if (asked || pollMs) void load();
+    else timer = setTimeout(() => void load(), SETTLE_MS);
     document.addEventListener("visibilitychange", runIfVisible);
     return () => {
       controller.abort();
@@ -99,10 +93,7 @@ export function useApi<T>(path: string | null, pollMs?: number): ApiState<T> {
     };
   }, [path, pollMs, request]);
 
-  const reload = useCallback(
-    (force = false) => setRequest((old) => ({ id: old.id + 1, path, force })),
-    [path],
-  );
+  const reload = useCallback(() => setRequest((old) => ({ id: old.id + 1, path })), [path]);
 
   const fresh = result?.path === path ? result : null;
   const data = path ? (fresh?.data ?? (loaded.get(path) as T | undefined) ?? null) : null;

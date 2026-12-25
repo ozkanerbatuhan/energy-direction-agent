@@ -85,7 +85,8 @@ app/                 backend
   scheduler.py       regular login and data fetch
   auth.py            EPİAŞ login ticket
   fetcher.py         EPİAŞ API client
-  storage.py         JSON cache
+  history.py         past days: cache, fetch limits
+  storage.py         JSON files
   engine.py          forecast of a day
   model.py           logistic regression, weights in model.json
 scripts/             training of the model
@@ -103,7 +104,10 @@ energy-dashboard/    dashboard
 | `GET /api/v1/raw-data/{dataset}?date=2026-12-20` | one data set as EPİAŞ sends it |
 | `GET /docs` | interactive API documentation |
 
-Without `date` both answer for today. A past day is fetched on request and then cached.
+Without `date` both answer for today, from the data of the last scheduled fetch. A past day is
+fetched on request and then cached. One day costs 11 requests to EPİAŞ, so callers cannot force a
+fetch: a day that is not complete yet is fetched at most every 5 minutes, and all callers together
+can load 30 uncached days per hour. After that the answer is 503 with a `Retry-After` header.
 
 ## Run it yourself
 
