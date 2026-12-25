@@ -126,7 +126,7 @@ def test_model_probability_scales_forecast_by_magnitude(monkeypatch):
     monkeypatch.setattr(engine, "features", lambda series, target, horizon: {})
     monkeypatch.setattr(engine, "predict_proba", lambda m, feats: (0.75, 0))
     result = engine.calculate_daily_forecast(_raw_with_history([100, -100, 100, -100, 0, 0, 0]), TARGET)
-    assert result["model"] == {"type": "logreg", "trained_at": "2026-12-01", "walk_forward_accuracy": 0.7,
+    assert result["model"] == {"type": "logreg", "trained_at": "2026-12-01", "input_count": len(engine.FEATURES), "walk_forward_accuracy": 0.7,
                                "baseline_accuracy": 0.6, "accuracy_by_confidence": BANDS}
     for prediction in result["hourly_predictions"]:
         assert prediction["forecast_delta_mw"] == pytest.approx(200 / 7, abs=0.01)
