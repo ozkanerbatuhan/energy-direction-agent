@@ -76,13 +76,13 @@ export const missingInputsLabel = (missing: number, total: number | null): strin
 /** With more than a third of the inputs missing, the forecast says little.
  * Older backends do not send the total, so fall back to 10 there. */
 export const manyMissingInputs = (missing: number, total: number | null): boolean =>
-  missing > (total === null ? 10 : total / 3);
+  missing >= (total === null ? 10 : total / 3);
 
 /** With this many inputs missing, the forecast says little. */
-export const MANY_MISSING = 10;
 
-export const mostlyMissing = (hours: Hour[]): boolean =>
-  hours.filter((h) => (h.source.reason_parts.missing_features ?? 0) >= MANY_MISSING).length > hours.length / 2;
+
+export const mostlyMissing = (hours: Hour[], total: number | null): boolean =>
+  hours.filter((h) => manyMissingInputs(h.source.reason_parts.missing_features ?? 0, total)).length > hours.length / 2;
 
 /** Round axis ticks that cover min..max and always include zero when the range does. */
 export function niceTicks(min: number, max: number, count = 5): number[] {
