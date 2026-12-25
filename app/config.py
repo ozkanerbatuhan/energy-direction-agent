@@ -6,7 +6,6 @@ All EPİAŞ API endpoints are defined here in one place.
 """
 
 from pathlib import Path
-
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # ──────────────────────────────────────────────
@@ -26,8 +25,8 @@ class Settings(BaseSettings):
     DATA_FILE: str = str(BASE_DIR / "data.json")
 
     # Scheduler intervals (minutes)
-    AUTH_REFRESH_MINUTES: int = 90  # login ticket (TGT) refresh
-    FETCH_INTERVAL_MINUTES: int = 15  # data fetch
+    AUTH_REFRESH_MINUTES: int = 90      # login ticket (TGT) refresh
+    FETCH_INTERVAL_MINUTES: int = 15    # data fetch
 
     model_config = SettingsConfigDict(
         env_file=str(BASE_DIR / ".env"),
@@ -59,3 +58,19 @@ EPIAS_DPP_PATH = "/electricity-service/v1/generation/data/dpp"
 # Outages, planned and unplanned
 EPIAS_PLANNED_OUTAGE_PATH = "/electricity-service/v1/consumption/data/planned-power-outage-info"
 EPIAS_UNPLANNED_OUTAGE_PATH = "/electricity-service/v1/consumption/data/unplanned-power-outage-info"
+
+# Day-ahead market clearing price (PTF). interim-mcp returns only the startDate day;
+# mcp supports a date range, and the price of the next day is published a day ahead.
+EPIAS_KPTF_PATH = "/electricity-service/v1/markets/dam/data/mcp"
+
+# System marginal price (SMF)
+EPIAS_SMF_PATH = "/electricity-service/v1/markets/bpm/data/system-marginal-price"
+
+# Down-regulation orders (YAT)
+EPIAS_YAT_PATH = "/electricity-service/v1/markets/bpm/data/order-summary-down"
+
+# Up-regulation orders (YAL)
+EPIAS_YAL_PATH = "/electricity-service/v1/markets/bpm/data/order-summary-up"
+
+# System direction
+EPIAS_SYSTEM_DIRECTION_PATH = "/electricity-service/v1/markets/bpm/data/system-direction"
