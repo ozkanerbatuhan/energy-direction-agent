@@ -128,15 +128,11 @@ async def read_history_cache(date_str: str) -> dict | None:
         logger.warning("Could not refresh the cache file time (%s): %s", date_str, exc)
     return payload
 
-async def write_history_cache(date_str: str, raw_data: dict) -> None:
-    """
-    Write the API response of the given day to the cache.
-    Incomplete or empty data is not cached.
-    """
+def _incomplete_reason(date_str: str, raw_data: dict) -> tuple[int, str] | None:
+    """Return (log_level, message) when raw_data is not a complete day, else None."""
     # Simple guard: empty realtime generation or consumption can mean an outage or a 429 answer
     if not raw_data.get("realtime_generation") or not raw_data.get("realtime_consumption"):
-        logger.warning(f"Incomplete data for {date_str} (possibly HTTP 429), not caching.")
-        return
+        return (logging.WARNING, f"Incomplete data for {date_str} (possibly HTTP 429), not caching.")
 
     # EPİAŞ publishes balancing data hours later. A day cached before it is complete would stay
     # incomplete forever (every read refreshes the file time, so it is never deleted).
@@ -144,12 +140,35 @@ async def write_history_cache(date_str: str, raw_data: dict) -> None:
     published = {i.get("date", "")[:13] for i in directions
                  if i.get("systemDirection") and i.get("date", "").startswith(date_str)}
     if len(published) < 24:
-        logger.info(f"{date_str} is not complete yet ({len(published)}/24 hours with a direction), not caching.")
-        return
+        return (
+            logging.INFO,
+            f"{date_str} is not complete yet ({len(published)}/24 hours with a direction), not caching.",
+        )
 
     missing = _missing_datasets(raw_data)
     if missing:
-        logger.warning(f"{date_str}: missing data sets ({', '.join(missing)}), not caching.")
+        return (
+            logging.WARNING,
+            f"{date_str}: missing data sets ({', '.join(missing)}), not caching.",
+        )
+
+    return None
+
+
+def is_day_complete(date_str: str, raw_data: dict | None) -> bool:
+    """Return True when raw_data has every dataset and all 24 direction hours for date_str."""
+    return isinstance(raw_data, dict) and _incomplete_reason(date_str, raw_data) is None
+
+
+async def write_history_cache(date_str: str, raw_data: dict) -> None:
+    """
+    Write the API response of the given day to the cache.
+    Incomplete or empty data is not cached.
+    """
+    reason = _incomplete_reason(date_str, raw_data)
+    if reason is not None:
+        level, message = reason
+        logger.log(level, message)
         return
 
     path = _history_path(date_str)
