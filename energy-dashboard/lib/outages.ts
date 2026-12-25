@@ -32,3 +32,37 @@ export function selectOutages(
     .filter((r) => (filter.kind === "all" || r.kind === filter.kind) && (!filter.province || r.province === filter.province))
     .sort(ORDER[filter.order]);
 }
+
+export interface OutageFilters {
+  kind: OutageKind | "all";
+  province: string;
+  order: OutageOrder;
+}
+
+export const DEFAULT_OUTAGE_FILTERS: OutageFilters = {
+  kind: "all",
+  province: "",
+  order: "subscribers",
+};
+
+/** Read the power-cut filters from the address; unknown values fall back to the defaults. */
+export function readOutageFilters(params: Pick<URLSearchParams, "get">): OutageFilters {
+  const kind = params.get("kind");
+  const order = params.get("order");
+  return {
+    kind: kind === "planned" || kind === "unplanned" ? kind : "all",
+    province: params.get("province") ?? "",
+    order: order === "load" || order === "start" ? order : "subscribers",
+  };
+}
+
+/** Write the filters into the address params, leaving the defaults out. */
+export function writeOutageFilters(params: URLSearchParams, filters: OutageFilters): URLSearchParams {
+  if (filters.kind === "all") params.delete("kind");
+  else params.set("kind", filters.kind);
+  if (filters.province) params.set("province", filters.province);
+  else params.delete("province");
+  if (filters.order === "subscribers") params.delete("order");
+  else params.set("order", filters.order);
+  return params;
+}
