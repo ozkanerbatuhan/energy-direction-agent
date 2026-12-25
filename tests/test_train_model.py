@@ -63,7 +63,7 @@ def _history(target, *, as_of=None):
 
 @pytest.mark.parametrize("k", train.HORIZONS)
 def test_training_inputs_ignore_unpublished_observations(monkeypatch, k):
-    target = datetime(2026, 1, 10, 12)
+    target = datetime(2026, 1, 10, 12
     cutoff = target - timedelta(hours=k)
 
     monkeypatch.setattr(train, "HORIZONS", [k])
@@ -80,3 +80,17 @@ def test_training_inputs_ignore_unpublished_observations(monkeypatch, k):
     # features shouldn't leak anything published after the cutoff
     np.testing.assert_array_equal(X_dirty, X)
     
+
+def test_fit_alpha_matches_the_old_c():
+    from sklearn.linear_model import LogisticRegression
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(200, len(model.FEATURES)))
+    y = (X[:, 0] + X[:, 1] > 0).astype(int)
+
+    scaler, clf = train.fit(X, y)
+    old = LogisticRegression(max_iter=5000, C=train.C_REG)
+    old.fit(scaler.transform(X), y)
+
+    np.testing.assert_allclose(clf.coef_, old.coef_)
+    np.testing.assert_allclose(clf.intercept_, old.intercept_)
