@@ -36,9 +36,10 @@ export type ApiState<T> = {
 
 /**
  * Loads a route of the backend. A null path loads nothing.
- * With pollMs the data is loaded again regularly, but only while the page is visible.
+ * With pollMs the data is loaded again regularly, but only while the page is visible,
+ * unless pollHidden is set (notifications must also arrive in a background tab).
  */
-export function useApi<T>(path: string | null, pollMs?: number): ApiState<T> {
+export function useApi<T>(path: string | null, pollMs?: number, pollHidden = false): ApiState<T> {
   const [result, setResult] = useState<Result<T> | null>(null);
   const [request, setRequest] = useState<{ id: number; path: string | null }>({ id: 0, path: null });
   const [answered, setAnswered] = useState(0);
@@ -77,7 +78,7 @@ export function useApi<T>(path: string | null, pollMs?: number): ApiState<T> {
       timer = setTimeout(runIfVisible, ms);
     }
     function runIfVisible() {
-      if (dueAt && Date.now() >= dueAt - 50 && !document.hidden) {
+      if (dueAt && Date.now() >= dueAt - 50 && (!document.hidden || pollHidden)) {
         clearTimeout(timer);
         void load();
       }
@@ -91,7 +92,7 @@ export function useApi<T>(path: string | null, pollMs?: number): ApiState<T> {
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", runIfVisible);
     };
-  }, [path, pollMs, request]);
+  }, [path, pollMs, pollHidden, request]);
 
   const reload = useCallback(() => setRequest((old) => ({ id: old.id + 1, path })), [path]);
 
