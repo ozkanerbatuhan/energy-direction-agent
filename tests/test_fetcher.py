@@ -1,3 +1,4 @@
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +16,7 @@ def post(monkeypatch, responses):
         return responses[len(calls) - 1]
 
     pool = SimpleNamespace(request=request)
-    monkeypatch.setattr(fetcher.urllib3, "PoolManager", lambda **kwargs: pool)
+    monkeypatch.setattr(fetcher, "_http", pool)
     monkeypatch.setattr(fetcher.time, "sleep", waits.append)
     result = fetcher._post_sync("https://example.com/data", {"a": 1}, "ticket")
     return result, waits, calls
@@ -62,3 +63,46 @@ def test_gives_up_after_max_retries(monkeypatch):
     assert result is None
     assert waits == [fetcher.RETRY_BACKOFF, fetcher.RETRY_BACKOFF * 2]
     assert len(calls) == fetcher.MAX_RETRIES
+
+
+def test_fetch_all_data_runs_requests_together_but_limited(monkeypatch):
+    started = []
+    active = 0
+    max_active = 0
+    reached_limit = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_tgt():
+        return "ticket"
+
+    async def fake_post(url, body, tgt):
+        nonlocal active, max_active
+        started.append(url)
+        active += 1
+        max_active = max(max_active, active)
+        if active == fetcher.MAX_CONCURRENT_REQUESTS:
+            reached_limit.set()
+        await release.wait()
+        active -= 1
+        if url.endswith(fetcher.EPIAS_SMF_PATH):
+            raise RuntimeError("boom")
+        return {"url": url}
+
+    monkeypatch.setattr(fetcher, "get_current_tgt", fake_tgt)
+    monkeypatch.setattr(fetcher, "_post", fake_post)
+
+    async def run():
+        task = asyncio.create_task(fetcher.fetch_all_data("2026-12-20"))
+        await reached_limit.wait()
+        # The rest are still waiting on the semaphore.
+        assert len(started) == fetcher.MAX_CONCURRENT_REQUESTS
+        release.set()
+        return await task
+
+    result = asyncio.run(run())
+    assert max_active == fetcher.MAX_CONCURRENT_REQUESTS
+    assert len(started) == 11
+    # The failed request is None, the others still came back.
+    assert result["finance"]["smf"] is None
+    assert result["load_estimation"]["url"].endswith(fetcher.EPIAS_LOAD_ESTIMATION_PATH)
+    assert result["outages"]["planned"]["url"].endswith(fetcher.EPIAS_PLANNED_OUTAGE_PATH)
