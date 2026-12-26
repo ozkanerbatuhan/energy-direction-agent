@@ -1,13 +1,13 @@
 "use client";
 
-import { Check, ChevronDown, X } from "lucide-react";
+import { Check, ChevronDown, Download, X } from "lucide-react";
 import { Fragment, useState } from "react";
 import { MODEL_INPUTS, type Hour } from "@/lib/forecast";
 import type { Format, Messages } from "@/lib/i18n";
-import { hourLabel } from "@/lib/time";
+import { buildDayCsv } from "@/lib/csv";import { hourLabel } from "@/lib/time";
 import { DirectionLabel } from "./ui";
 
-type Props = { hours: Hour[]; nowHour: number | null; m: Messages; f: Format };
+type Props = { hours: Hour[]; date: string; nowHour: number | null; m: Messages; f: Format };
 
 function Result({ hour, m }: { hour: Hour; m: Messages }) {
   if (hour.actual === null) return <span className="text-ink-3">{m.table.pending}</span>;
@@ -45,13 +45,13 @@ function Details({ hour, m, f }: { hour: Hour; m: Messages; f: Format }) {
   );
 }
 
-export default function HourTable({ hours, nowHour, m, f }: Props) {
+export default function HourTable({ hours, date, nowHour, m, f }: Props) { const downloadCsv = () => { const url = URL.createObjectURL(new Blob([buildDayCsv(hours)], { type: "text/csv;charset=utf-8" })); const link = document.createElement("a"); link.href = url; link.download = `energy-direction-${date}.csv`; link.click(); URL.revokeObjectURL(url); };
   const [open, setOpen] = useState<number | null>(null);
   return (
     <section className="panel overflow-hidden" aria-labelledby="hours-title">
-      <h2 id="hours-title" className="px-4 pt-4 pb-2 font-semibold sm:px-5">
+      <div className="flex items-center justify-between gap-4 px-4 pt-4 pb-2 sm:px-5"><h2 id="hours-title" className="font-semibold">
         {m.table.title}
-      </h2>
+      </h2><button type="button" onClick={downloadCsv} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-ink-2 transition-colors hover:text-ink"><Download className="size-4" aria-hidden="true" />{m.table.downloadCsv}</button></div>
       <table className="w-full text-sm">
         <thead className="border-b border-line text-left text-ink-2">
           <tr>

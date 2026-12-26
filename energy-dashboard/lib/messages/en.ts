@@ -89,7 +89,7 @@ export const en = {
     notPublished: "not published yet",
   },
 
-  table: {
+  table: { downloadCsv: "Download CSV",
     title: "Hour by hour",
     hour: "Hour",
     forecast: "Forecast",
