@@ -93,6 +93,7 @@ def accuracy_by_confidence(prob, y):
                         "accuracy": round(float(correct[band].mean()), 4)})
     return out
 
+
 def walk_forward(X, y, months):
     # expanding window: train on past months, test on the next (skip first 4)
     uniq = sorted(set(months))
@@ -120,6 +121,8 @@ def walk_forward(X, y, months):
         "net7_baseline": round(wb, 4),
         "by_confidence": bands,
     }
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cache")

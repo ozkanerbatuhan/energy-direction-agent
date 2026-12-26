@@ -27,14 +27,15 @@ export default function ForecastView({ state, date, now, isToday, m, f }: Props)
   }
   const hours = state.data.hourly_predictions.map(toHour);
   const nowHour = isToday ? Number(hourKey(now).slice(11)) : null;
+  const inputCount = state.data.model?.input_count ?? null;
 
   return (
     <div className={`grid gap-4 transition-opacity ${state.refreshing ? "opacity-60" : ""}`} aria-busy={state.refreshing}>
-      {mostlyMissing(hours) && <Notice>{m.status.mostlyMissing}</Notice>}
+      {mostlyMissing(hours, inputCount) && <Notice>{m.status.mostlyMissing}</Notice>}
       <Summary hours={hours} nowHour={nowHour} date={date} m={m} f={f} />
       <DirectionChart hours={hours} nowHour={nowHour} m={m} f={f} />
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <HourTable hours={hours} nowHour={nowHour} m={m} f={f} />
+        <HourTable hours={hours} nowHour={nowHour} m={m} f={f} inputCount={inputCount} />
         <div className="grid gap-4">
           {state.data.model && <ModelCard model={state.data.model} m={m} f={f} />}
           <Glossary m={m} />
