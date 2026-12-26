@@ -32,3 +32,18 @@ export function selectOutages(
     .filter((r) => (filter.kind === "all" || r.kind === filter.kind) && (!filter.province || r.province === filter.province))
     .sort(ORDER[filter.order]);
 }
+
+/** A cut keeps its identity across days, so one reported before midnight is not reported again. */
+export const cutKey = (row: OutageRow): string => `${row.kind}-${row.id}`;
+
+/** Large cuts that were not seen yet. The caller adds their keys to the seen set. */
+export function newLargeCuts(rows: OutageRow[], seen: ReadonlySet<string>): OutageRow[] {
+  const fresh: OutageRow[] = [];
+  const taken = new Set(seen);
+  for (const row of rows) {
+    if ((row.effectedSubscribers ?? 0) < LARGE_CUT || taken.has(cutKey(row))) continue;
+    taken.add(cutKey(row));
+    fresh.push(row);
+  }
+  return fresh;
+}
