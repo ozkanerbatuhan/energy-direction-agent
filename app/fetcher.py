@@ -198,7 +198,7 @@ async def fetch_all_data(target_date: str = None) -> dict:
     dpp_body = {"startDate": start_date, "endDate": end_date, "region": "TR1"}
     period_body = {"period": period}
 
-        logger.info("Fetching data for %s", period)
+    logger.info("Fetching data for %s", period)
 
     requests = {
         "load_estimation": (EPIAS_LOAD_ESTIMATION_PATH, date_body),
