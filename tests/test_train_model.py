@@ -151,3 +151,18 @@ def test_exported_model_matches_sklearn(training_rows, tmp_path, monkeypatch):
         assert missing_count == 0
         # Tolerance accounts for 6-decimal rounding in the exported JSON
         assert actual_prob == pytest.approx(expected_prob, abs=1e-5)
+
+
+def test_fit_alpha_matches_the_old_c():
+    from sklearn.linear_model import LogisticRegression
+
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(200, len(model.FEATURES)))
+    y = (X[:, 0] + X[:, 1] > 0).astype(int)
+
+    scaler, clf = train.fit(X, y)
+    old = LogisticRegression(max_iter=5000, C=train.C_REG)
+    old.fit(scaler.transform(X), y)
+
+    np.testing.assert_allclose(clf.coef_, old.coef_)
+    np.testing.assert_allclose(clf.intercept_, old.intercept_)
