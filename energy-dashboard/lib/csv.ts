@@ -1,4 +1,5 @@
-import type { Hour } from "./forecast"; import { hourLabel } from "./time";
+import type { Hour } from "./forecast.ts";
+import { hourLabel } from "./time.ts";
 
 /**
  * The shown day as CSV: one row per hour, plain English column names in both
@@ -9,9 +10,9 @@ export function buildDayCsv(hours: Hour[]): string {
   const rows = hours.map((h) =>
     [
       hourLabel(h.hour),
-      h.direction ?? "",
-      h.confidence ?? "",
-      h.expected ?? "",
+      h.direction,
+      h.confidence,
+      h.expected,
       h.actual ?? "",
       h.hit === null ? "" : h.hit ? "correct" : "wrong",
     ].join(","),
