@@ -49,6 +49,14 @@ RETRY_BACKOFF = 2  # seconds
 RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 MAX_RETRY_WAIT = 30  # seconds, also caps a Retry-After header
 
+# How many data sets fetch_all_data requests at the same time. Enough to hide
+# most of the waiting, few enough not to flood EPİAŞ.
+MAX_CONCURRENT_REQUESTS = 4
+
+# One pool for the module, so requests reuse connections instead of paying
+# for a new TLS handshake each time. maxsize is per host: all requests go to
+# the same host, so it has to cover the concurrent ones.
+_http = urllib3.PoolManager(cert_reqs="CERT_REQUIRED", maxsize=MAX_CONCURRENT_REQUESTS)
 
 def _fetch_range(target_date: str = None) -> tuple[str, str]:
     """
@@ -115,7 +123,6 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
     Send a synchronous POST request to the EPİAŞ API with urllib3.
     Retries on connection errors and on retryable HTTP statuses (429, 5xx).
     """
-    http = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     headers = {
         "Content-Type": "application/json",
         "TGT": tgt,
@@ -123,7 +130,7 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            res = http.request(
+            res = _http.request(
                 method="POST",
                 url=url,
                 body=json.dumps(body),
@@ -191,82 +198,59 @@ async def fetch_all_data(target_date: str = None) -> dict:
     dpp_body = {"startDate": start_date, "endDate": end_date, "region": "TR1"}
     period_body = {"period": period}
 
-    logger.info("Fetching data for %s", period)
+        logger.info("Fetching data for %s", period)
 
-    # 1: load estimation plan
-    load_est = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_LOAD_ESTIMATION_PATH}",
-        date_body,
-        tgt,
-    )
-    logger.info("Load estimation plan: %s", "OK" if load_est else "FAILED")
+    requests = {
+        "load_estimation": (EPIAS_LOAD_ESTIMATION_PATH, date_body),
+        "realtime_consumption": (EPIAS_REALTIME_CONSUMPTION_PATH, date_body),
+        "realtime_generation": (EPIAS_REALTIME_GENERATION_PATH, date_body),
+        "dpp": (EPIAS_DPP_PATH, dpp_body),
+        "planned_outage": (EPIAS_PLANNED_OUTAGE_PATH, period_body),
+        "unplanned_outage": (EPIAS_UNPLANNED_OUTAGE_PATH, period_body),
+        "k_ptf": (EPIAS_KPTF_PATH, date_body),
+        "smf": (EPIAS_SMF_PATH, date_body),
+        "yat": (EPIAS_YAT_PATH, date_body),
+        "yal": (EPIAS_YAL_PATH, date_body),
+        "system_direction": (EPIAS_SYSTEM_DIRECTION_PATH, date_body),
+    }
 
-    # 2: realtime consumption
-    rt_consumption = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_REALTIME_CONSUMPTION_PATH}",
-        date_body,
-        tgt,
-    )
-    logger.info("Realtime consumption: %s", "OK" if rt_consumption else "FAILED")
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
 
-    # 3: realtime generation
-    rt_generation = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_REALTIME_GENERATION_PATH}",
-        date_body,
-        tgt,
-    )
-    logger.info("Realtime generation: %s", "OK" if rt_generation else "FAILED")
+    async def fetch_one(path, body):
+        async with semaphore:
+            return await _post(f"{EPIAS_BASE_URL}{path}", body, tgt)
 
-    # 4: day-ahead production plan (DPP)
-    dpp = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_DPP_PATH}",
-        dpp_body,
-        tgt,
+    # One failed request must not cancel the others: _post_sync already
+    # returns None on failure, and return_exceptions covers the rest.
+    results = await asyncio.gather(
+        *(fetch_one(path, body) for path, body in requests.values()),
+        return_exceptions=True,
     )
-    logger.info("Production plan (DPP): %s", "OK" if dpp else "FAILED")
-
-    # 5: outages (planned + unplanned)
-    planned_outage = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_PLANNED_OUTAGE_PATH}",
-        period_body,
-        tgt,
-    )
-    unplanned_outage = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_UNPLANNED_OUTAGE_PATH}",
-        period_body,
-        tgt,
-    )
-    logger.info(
-        "Outages: planned %s, unplanned %s",
-        "OK" if planned_outage else "FAILED",
-        "OK" if unplanned_outage else "FAILED",
-    )
-
-    # 6: prices and balancing
-    k_ptf = await _post(f"{EPIAS_BASE_URL}{EPIAS_KPTF_PATH}", date_body, tgt)
-    smf = await _post(f"{EPIAS_BASE_URL}{EPIAS_SMF_PATH}", date_body, tgt)
-    yat = await _post(f"{EPIAS_BASE_URL}{EPIAS_YAT_PATH}", date_body, tgt)
-    yal = await _post(f"{EPIAS_BASE_URL}{EPIAS_YAL_PATH}", date_body, tgt)
-    sys_dir = await _post(f"{EPIAS_BASE_URL}{EPIAS_SYSTEM_DIRECTION_PATH}", date_body, tgt)
-    logger.info("Prices and balancing (PTF / SMF / YAT / YAL / direction) fetched.")
+    data = {}
+    for name, result in zip(requests, results):
+        if isinstance(result, Exception):
+            logger.warning("Fetching %s failed: %s", name, result)
+            result = None
+        data[name] = result
+        logger.info("%s: %s", name, "OK" if result else "FAILED")
 
     now_str = datetime.now(tz=TZ_ISTANBUL).isoformat()
 
     return {
-        "load_estimation": load_est,
-        "realtime_consumption": rt_consumption,
-        "realtime_generation": rt_generation,
+        "load_estimation": data["load_estimation"],
+        "realtime_consumption": data["realtime_consumption"],
+        "realtime_generation": data["realtime_generation"],
         "outages": {
-            "planned": planned_outage,
-            "unplanned": unplanned_outage,
+            "planned": data["planned_outage"],
+            "unplanned": data["unplanned_outage"],
         },
-        "dpp": dpp,
+        "dpp": data["dpp"],
         "finance": {
-            "k_ptf": k_ptf,
-            "smf": smf,
-            "yat": yat,
-            "yal": yal,
-            "system_direction": sys_dir
+            "k_ptf": data["k_ptf"],
+            "smf": data["smf"],
+            "yat": data["yat"],
+            "yal": data["yal"],
+            "system_direction": data["system_direction"],
         },
         "fetched_at": now_str,
         "date_range": {"start": start_date, "end": end_date},
