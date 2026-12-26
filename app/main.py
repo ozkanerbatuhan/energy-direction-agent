@@ -14,7 +14,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import refresh_tgt
-from app.scheduler import fetch_and_process, start_scheduler, stop_scheduler
+from app.scheduler import REQUIRED_FIELDS, fetch_and_process, start_scheduler, stop_scheduler
 from app.history import FetchLimitReached, load_past_day
 from app.storage import is_day_complete, read_data
 from app.fetcher import TZ_ISTANBUL
@@ -31,6 +31,18 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _missing_required(raw) -> bool:
+    return not isinstance(raw, dict) or any(raw.get(field) is None for field in REQUIRED_FIELDS)
+
+
+def _upstream_error() -> JSONResponse:
+    return JSONResponse(
+        status_code=502,
+        content={"error": "EPİAŞ, o gün için gereken veriyi döndürmedi."},
+        headers=_NO_STORE_HEADERS,
+    )
 
 
 # ──────────────────────────────────────────────
@@ -208,6 +220,8 @@ async def get_raw_dataset(
             return _invalid_day_response()
         if date and date != today:
             raw = await load_past_day(date)
+            if _missing_required(raw):
+                return _upstream_error()
         else:
             # Today: read the stored data
             store = await read_data()
@@ -270,12 +284,8 @@ async def get_prediction(
         raw = None
         if date and date != today:
             raw = await load_past_day(date)
-            if not raw:
-                return JSONResponse(
-                    status_code=404,
-                    content={"error": "Bu tarih için ham veri bulunamadı."},
-                    headers=_NO_STORE_HEADERS,
-                )
+            if _missing_required(raw):
+                return _upstream_error()
             prediction = calculate_daily_forecast(raw, target_date=date)
         else:
             store = await read_data()
