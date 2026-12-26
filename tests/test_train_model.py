@@ -2,6 +2,7 @@
 
 from collections import defaultdict
 from datetime import datetime, timedelta
+from unittest.mock import patch
 
 import pytest
 
@@ -79,4 +80,74 @@ def test_training_inputs_ignore_unpublished_observations(monkeypatch, k):
 
     # features shouldn't leak anything published after the cutoff
     np.testing.assert_array_equal(X_dirty, X)
-    
+
+
+@pytest.fixture
+def training_rows():
+    # Three observations per month, with both directions in every training window.
+    months = np.repeat([202601, 202602, 202603, 202604, 202605, 202606], 3)
+    X = np.random.default_rng(42).normal(size=(len(months), len(model.FEATURES)))
+    y = np.tile([0, 1, 1], 6)
+    return X, y, months
+
+
+def test_walk_forward_trains_only_on_earlier_months(training_rows):
+    X, y, months = training_rows
+    with patch.object(train, "fit", wraps=train.fit) as fit:
+        report = train.walk_forward(X, y, months)
+
+    assert [row["month"] for row in report["monthly"]] == [202605, 202606]
+    assert fit.call_count == 2
+
+    # May uses January-April. Only the June fit may include May.
+    for call, stop in zip(fit.call_args_list, [12, 15]):
+        np.testing.assert_array_equal(call.args[0], X[:stop])
+        np.testing.assert_array_equal(call.args[1], y[:stop])
+
+
+@pytest.mark.parametrize("prob, actual, low, high, accuracy", [
+    (0.30, 0, 0.70, 1.00, 1.0),  # 70% confident in surplus
+    (0.50, 0, 0.50, 0.55, 1.0),
+    (0.55, 1, 0.55, 0.60, 1.0),
+    (0.60, 0, 0.60, 0.70, 0.0),
+    (0.70, 1, 0.70, 1.00, 1.0),
+    (1.00, 1, 0.70, 1.00, 1.0),
+])
+def test_confidence_counts_each_boundary_once(prob, actual, low, high, accuracy):
+    bands = train.accuracy_by_confidence(np.array([prob]), np.array([actual]))
+    assert bands == [{"from": low, "to": high, "n": 1, "accuracy": accuracy}]
+
+
+def test_exported_model_matches_sklearn(training_rows, tmp_path, monkeypatch):
+    # Redirect model output to a temp file and stub CLI args
+    model_file = tmp_path / "model.json"
+    monkeypatch.setattr(train, "MODEL_PATH", model_file)
+    monkeypatch.setattr(model, "MODEL_PATH", model_file)
+    monkeypatch.setattr("sys.argv", ["train_model.py"])
+
+    # Run the training pipeline using our fixture data instead of pulling live data
+    with (
+        patch.object(train, "pull", return_value={}),
+        patch.object(train, "rows", return_value=training_rows),
+    ):
+        train.main()
+
+    exported = model.load_model()
+    assert exported is not None
+
+    # Train a reference sklearn model on the exact same data
+    X, y, _ = training_rows
+    scaler, clf = train.fit(X, y)
+
+    # Compare predictions on a few random synthetic rows
+    rng = np.random.default_rng(7)
+    samples = rng.normal(size=(5, len(model.FEATURES)))
+    expected_probs = clf.predict_proba(scaler.transform(samples))[:, 1]
+
+    for row, expected_prob in zip(samples, expected_probs):
+        features = dict(zip(model.FEATURES, row))
+        actual_prob, missing_count = model.predict_proba(exported, features)
+
+        assert missing_count == 0
+        # Tolerance accounts for 6-decimal rounding in the exported JSON
+        assert actual_prob == pytest.approx(expected_prob, abs=1e-5)
