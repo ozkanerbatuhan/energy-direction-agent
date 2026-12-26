@@ -232,13 +232,18 @@ def test_fetch_limit_answers_503_with_retry_after(monkeypatch):
 
 def test_error_responses_are_not_cached(monkeypatch):
     past = _yesterday()
-    monkeypatch.setattr(history, "read_history_cache", AsyncMock(return_value=_raw_day_payload(past)))
-    not_found_raw = client.get(f"/api/v1/raw-data/missing?date={past}")
-    assert not_found_raw.status_code == 404
-    assert not_found_raw.headers["cache-control"] == "no-store"
-
+    monkeypatch.setattr(main, "read_data", AsyncMock(return_value={}))
     monkeypatch.setattr(history, "read_history_cache", AsyncMock(return_value=None))
     monkeypatch.setattr(history, "fetch_all_data", AsyncMock(return_value=None))
+    for day in (_today(), past):
+        not_found_raw = client.get(f"/api/v1/raw-data/missing?date={day}")
+        assert not_found_raw.status_code == 404
+        assert not_found_raw.headers["cache-control"] == "no-store"
+        assert "load_estimation" in not_found_raw.text
+    main.read_data.assert_not_awaited()
+    history.read_history_cache.assert_not_awaited()
+    history.fetch_all_data.assert_not_awaited()
+
     monkeypatch.setattr(history, "write_history_cache", AsyncMock())
     not_found_pred = client.get(f"/api/v1/prediction?date={past}")
     assert not_found_pred.status_code == 404
