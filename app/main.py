@@ -19,6 +19,13 @@ from app.history import FetchLimitReached, load_past_day
 from app.storage import is_day_complete, read_data
 from app.fetcher import TZ_ISTANBUL
 from app.engine import calculate_daily_forecast
+from app.schemas import (
+    ErrorResponse,
+    HealthResponse,
+    PredictionResponse,
+    RawDatasetResponse,
+    WaitingResponse,
+)
 from datetime import date as calendar_date, datetime
 
 # ──────────────────────────────────────────────
@@ -179,7 +186,21 @@ def _limit_response(limit: FetchLimitReached) -> JSONResponse:
 # ──────────────────────────────────────────────
 # Endpoints
 # ──────────────────────────────────────────────
-@app.get("/api/v1/raw-data/{dataset}", tags=["Data"])
+@app.get(
+    "/api/v1/raw-data/{dataset}",
+    tags=["Data"],
+    response_model=RawDatasetResponse | WaitingResponse,
+    response_model_exclude_unset=True,
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid or future date parameter."},
+        404: {"model": ErrorResponse, "description": "Unknown dataset name."},
+        500: {"model": ErrorResponse, "description": "Internal error while reading data."},
+        503: {
+            "model": ErrorResponse,
+            "description": "Hourly limit for requesting uncached past days was reached.",
+        },
+    },
+)
 async def get_raw_dataset(
     dataset: str,
     response: Response,
@@ -241,7 +262,21 @@ async def get_raw_dataset(
         )
 
 
-@app.get("/api/v1/prediction", tags=["Forecast"])
+@app.get(
+    "/api/v1/prediction",
+    tags=["Forecast"],
+    response_model=PredictionResponse | WaitingResponse,
+    response_model_exclude_unset=True,
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid or future date parameter."},
+        404: {"model": ErrorResponse, "description": "No raw data found for the requested date."},
+        500: {"model": ErrorResponse, "description": "Internal error while reading forecast."},
+        503: {
+            "model": ErrorResponse,
+            "description": "Hourly limit for requesting uncached past days was reached.",
+        },
+    },
+)
 async def get_prediction(
     response: Response,
     date: str | None = None,
@@ -301,7 +336,7 @@ async def get_prediction(
         )
 
 
-@app.get("/", tags=["Health"])
+@app.get("/", tags=["Health"], response_model=HealthResponse)
 async def health():
     """Simple health check."""
     return {
