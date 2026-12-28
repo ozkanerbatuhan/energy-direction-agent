@@ -98,3 +98,27 @@ async def get_current_tgt() -> str | None:
     """Return the current TGT, or None if there is none yet."""
     async with _tgt_lock:
         return _current_tgt
+
+
+# Held while a rejected TGT is replaced, so that requests which are refused
+# at the same time cause one login, not one each.
+_renew_lock = asyncio.Lock()
+
+
+async def renew_rejected_tgt(rejected: str) -> str | None:
+    """
+    Replace a TGT that EPİAŞ refused, and return the new one.
+
+    If another caller already replaced it, its TGT is returned without a new
+    login. Returns None if the login failed, so the caller does not repeat
+    its requests with the ticket that was just refused.
+    """
+    async with _renew_lock:
+        current = await get_current_tgt()
+        if current is not None and current != rejected:
+            return current
+        await refresh_tgt()
+        current = await get_current_tgt()
+        if current is None or current == rejected:
+            return None
+        return current
