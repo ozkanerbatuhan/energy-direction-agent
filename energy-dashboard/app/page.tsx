@@ -8,12 +8,16 @@ export default async function Page({ searchParams }: PageProps<"/">) {
   const params = await searchParams;
   const { date, view } = params;
   const now = currentMinute();
+  const entries = Object.entries(params).flatMap(([name, value]): [string, string][] =>
+    typeof value === "string" ? [[name, value]] : [],
+  );
+  const initialOutageFilters = readOutageFilters(new URLSearchParams(entries));
   return (
     <Dashboard
       initialLang={await requestLang()}
       initialDate={validDate(date, dateOf(now))}
       initialView={toView(view)}
-      initialOutageFilters={readOutageFilters(new URLSearchParams(Object.entries(params).flatMap(([name, value]): [string, string][] => (typeof value === "string" ? [[name, value]] : []))))}
+      initialOutageFilters={initialOutageFilters}
       serverNow={now}
     />
   );
