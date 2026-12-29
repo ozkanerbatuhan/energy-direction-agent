@@ -4,10 +4,11 @@ import { Check, ChevronDown, Download, X } from "lucide-react";
 import { Fragment, useState } from "react";
 import { missingInputsLabel, type Hour } from "@/lib/forecast";
 import type { Format, Messages } from "@/lib/i18n";
-import { buildDayCsv } from "@/lib/csv";import { hourLabel } from "@/lib/time";
+import { buildDayCsv } from "@/lib/csv";
+import { hourLabel } from "@/lib/time";
 import { DirectionLabel } from "./ui";
 
-type Props = { hours: Hour[]; date: string; nowHour: number | null; m: Messages; f: Format };
+type Props = { hours: Hour[]; date: string; nowHour: number | null; m: Messages; f: Format; inputCount: number | null };
 
 function Result({ hour, m }: { hour: Hour; m: Messages }) {
   if (hour.actual === null) return <span className="text-ink-3">{m.table.pending}</span>;
@@ -45,7 +46,14 @@ function Details({ hour, m, f, inputCount }: { hour: Hour; m: Messages; f: Forma
   );
 }
 
-export default function HourTable({ hours, date, nowHour, m, f }: Props) { const downloadCsv = () => { const url = URL.createObjectURL(new Blob([buildDayCsv(hours)], { type: "text/csv;charset=utf-8" })); const link = document.createElement("a"); link.href = url; link.download = `energy-direction-${date}.csv`; link.click(); URL.revokeObjectURL(url); };
+export default function HourTable({ hours, date, nowHour, m, f, inputCount }: Props) {
+  const downloadCsv = () => {
+    const url = URL.createObjectURL(new Blob([buildDayCsv(hours)], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `energy-direction-${date}.csv`;
+    link.click();
+     URL.revokeObjectURL(url); };
   const [open, setOpen] = useState<number | null>(null);
   return (
     <section className="panel overflow-hidden" aria-labelledby="hours-title">
