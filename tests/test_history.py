@@ -99,3 +99,17 @@ class LoadPastDayTests(IsolatedAsyncioTestCase):
         with self.assertRaises(RuntimeError):
             await history.load_past_day(DAY)
         self.assertEqual(await history.load_past_day(DAY), {"day": DAY})
+
+
+    async def test_uncached_day_waits_for_an_in_flight_fetch(self):
+        # While the startup/hourly fetch holds the shared lock, a past-day
+        # request must not start a second fetch of its own.
+        async with history.fetch_lock:
+            task = asyncio.create_task(history.load_past_day(DAY))
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            self.assertEqual(self.fetch.await_count, 0)
+            self.assertFalse(task.done())
+        answer = await task
+        self.assertEqual(self.fetch.await_count, 1)
+        self.assertEqual(answer["day"], DAY)
