@@ -231,8 +231,6 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
         dpp_val = _find_value(dpp_items, t_key, ["toplam", "total", "value"])
 
 
-
-
         prob = None
         horizon = None
         missing = None
@@ -267,7 +265,6 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
                 "physical_mw": round(physical, 2) if physical is not None else None,
                 "outage_mw": round(outage, 2),
             },
-
         })
 
     return {
