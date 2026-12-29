@@ -1,6 +1,8 @@
 """Deterministic, network-free tests for the forecasting engine (issue #5)."""
 
+import json
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -120,13 +122,13 @@ def test_unpublished_direction_hours_are_excluded_from_baseline():
 
 
 def test_model_probability_scales_forecast_by_magnitude(monkeypatch):
-    model = {"type": "logreg", "trained_at": "2026-12-01", "walk_forward": {"model": 0.7, "net7_baseline": 0.6, "by_confidence": BANDS}}
+    model = {"type": "logreg", "trained_at": "2026-12-01", "features": ["x"] * 31, "walk_forward": {"model": 0.7, "net7_baseline": 0.6, "by_confidence": BANDS}}
     monkeypatch.setattr(engine, "load_model", lambda: model)
     monkeypatch.setattr(engine, "build_series", lambda raw: {})
     monkeypatch.setattr(engine, "features", lambda series, target, horizon: {})
     monkeypatch.setattr(engine, "predict_proba", lambda m, feats: (0.75, 0))
     result = engine.calculate_daily_forecast(_raw_with_history([100, -100, 100, -100, 0, 0, 0]), TARGET)
-    assert result["model"] == {"type": "logreg", "trained_at": "2026-12-01", "walk_forward_accuracy": 0.7,
+    assert result["model"] == {"type": "logreg", "trained_at": "2026-12-01", "input_count": len(json.loads(Path(engine.__file__).with_name("model.json").read_text())["features"]), "walk_forward_accuracy": 0.7,
                                "baseline_accuracy": 0.6, "accuracy_by_confidence": BANDS}
     for prediction in result["hourly_predictions"]:
         assert prediction["forecast_delta_mw"] == pytest.approx(200 / 7, abs=0.01)
@@ -166,7 +168,7 @@ class _Clock(datetime):
 
 @pytest.mark.parametrize(("target", "horizons"), [(None, [1] * 16 + list(range(2, 10))), (TARGET, [1] * 24)])
 def test_horizon_counts_from_the_current_hour_today_and_is_one_hour_for_a_given_date(monkeypatch, target, horizons):
-    model = {"type": "logreg", "trained_at": "2026-12-01", "walk_forward": {"model": 0.7}}
+    model = {"type": "logreg", "trained_at": "2026-12-01", "features": ["x"] * 31, "walk_forward": {"model": 0.7}}
     monkeypatch.setattr(engine, "datetime", _Clock)
     monkeypatch.setattr(engine, "load_model", lambda: model)
     monkeypatch.setattr(engine, "features", lambda series, hour, horizon: {})

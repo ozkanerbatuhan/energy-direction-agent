@@ -104,7 +104,7 @@ def test_raw_data_falls_back_to_fetched_at_when_date_range_is_missing(monkeypatc
 
 
 def test_past_day_cache_path_is_unchanged(monkeypatch):
-    cached = {"load_estimation": {"items": [7]}, "date_range": {"end": "2026-12-10T00:00:00+03:00"}}
+    cached = {"realtime_consumption": [1], "load_estimation": {"items": [7]}, "date_range": {"end": "2026-12-10T00:00:00+03:00"}}
     monkeypatch.setattr(history, "read_history_cache", AsyncMock(return_value=cached))
     response = client.get("/api/v1/raw-data/load_estimation?date=2026-12-10")
     assert response.status_code == 200
@@ -232,17 +232,22 @@ def test_fetch_limit_answers_503_with_retry_after(monkeypatch):
 
 def test_error_responses_are_not_cached(monkeypatch):
     past = _yesterday()
-    monkeypatch.setattr(history, "read_history_cache", AsyncMock(return_value=_raw_day_payload(past)))
-    not_found_raw = client.get(f"/api/v1/raw-data/missing?date={past}")
-    assert not_found_raw.status_code == 404
-    assert not_found_raw.headers["cache-control"] == "no-store"
-
+    monkeypatch.setattr(main, "read_data", AsyncMock(return_value={}))
     monkeypatch.setattr(history, "read_history_cache", AsyncMock(return_value=None))
     monkeypatch.setattr(history, "fetch_all_data", AsyncMock(return_value=None))
+    for day in (_today(), past):
+        not_found_raw = client.get(f"/api/v1/raw-data/missing?date={day}")
+        assert not_found_raw.status_code == 404
+        assert not_found_raw.headers["cache-control"] == "no-store"
+        assert "load_estimation" in not_found_raw.text
+    main.read_data.assert_not_awaited()
+    history.read_history_cache.assert_not_awaited()
+    history.fetch_all_data.assert_not_awaited()
+
     monkeypatch.setattr(history, "write_history_cache", AsyncMock())
-    not_found_pred = client.get(f"/api/v1/prediction?date={past}")
-    assert not_found_pred.status_code == 404
-    assert not_found_pred.headers["cache-control"] == "no-store"
+    upstream_pred = client.get(f"/api/v1/prediction?date={past}")
+    assert upstream_pred.status_code == 502
+    assert upstream_pred.headers["cache-control"] == "no-store"
 
     monkeypatch.setattr(history, "read_history_cache", AsyncMock(side_effect=RuntimeError("boom")))
     err_pred = client.get(f"/api/v1/prediction?date={past}")
@@ -252,3 +257,21 @@ def test_error_responses_are_not_cached(monkeypatch):
     err_raw = client.get(f"/api/v1/raw-data/load_estimation?date={past}")
     assert err_raw.status_code == 500
     assert err_raw.headers["cache-control"] == "no-store"
+
+
+def test_past_day_without_required_data_answers_502(monkeypatch):
+    raw = {"realtime_consumption": None, "load_estimation": [{"date": "x"}]}
+    monkeypatch.setattr(main, "load_past_day", AsyncMock(return_value=raw))
+    for route in ("prediction", "raw-data/load_estimation"):
+        res = client.get(f"/api/v1/{route}?date={_yesterday()}")
+        assert res.status_code == 502
+        assert res.json()["error"]
+        assert res.headers["cache-control"] == "no-store"
+
+
+def test_past_day_with_required_data_still_answers(monkeypatch):
+    raw = {"realtime_consumption": [{"date": "x"}], "load_estimation": [{"date": "x"}]}
+    monkeypatch.setattr(main, "load_past_day", AsyncMock(return_value=raw))
+    res = client.get(f"/api/v1/raw-data/load_estimation?date={_yesterday()}")
+    assert res.status_code == 200
+    assert res.json() == [{"date": "x"}]

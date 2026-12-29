@@ -6,7 +6,7 @@ All EPİAŞ API endpoints are defined here in one place.
 """
 
 from pathlib import Path
-from pydantic_settings import BaseSettings
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # ──────────────────────────────────────────────
 # Project root (the parent of the app/ folder)
@@ -28,20 +28,19 @@ class Settings(BaseSettings):
     AUTH_REFRESH_MINUTES: int = 90      # login ticket (TGT) refresh
     FETCH_INTERVAL_MINUTES: int = 15    # data fetch
 
-    class Config:
-        env_file = str(BASE_DIR / ".env")
-        env_file_encoding = "utf-8"
+    model_config = SettingsConfigDict(
+        env_file=str(BASE_DIR / ".env"),
+        env_file_encoding="utf-8",
+    )
 
 
 # Single settings object, imported by every module
 settings = Settings()
 
-
 # ──────────────────────────────────────────────
 # EPİAŞ API endpoints (v2, electricity-service)
 # ──────────────────────────────────────────────
 EPIAS_BASE_URL = "https://seffaflik.epias.com.tr"
-
 EPIAS_AUTH_URL = "https://giris.epias.com.tr/cas/v1/tickets"
 
 # Load Estimation Plan (LEP)
