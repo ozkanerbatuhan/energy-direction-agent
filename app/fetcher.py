@@ -271,3 +271,12 @@ async def fetch_all_data(target_date: str = None) -> dict:
         "fetched_at": now_str,
         "date_range": {"start": start_date, "end": end_date},
     }
+
+# Serialises EPİAŞ fetches: the startup/hourly cycle and past-day loads
+# share it, so a past-day request waits for an in-flight fetch (and its
+# first login) instead of starting a second one.
+fetch_lock = asyncio.Lock()
+
+
+
+
