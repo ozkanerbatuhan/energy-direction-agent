@@ -40,7 +40,7 @@ def _missing_required(raw) -> bool:
 def _upstream_error() -> JSONResponse:
     return JSONResponse(
         status_code=502,
-        content={"error": "EPİAŞ, o gün için gereken veriyi döndürmedi."},
+        content={"error": "EPİAŞ did not return the data needed for that day."},
         headers=_NO_STORE_HEADERS,
     )
 
