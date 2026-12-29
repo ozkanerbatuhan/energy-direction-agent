@@ -91,7 +91,6 @@ export const tr: Messages = {
 
   table: { downloadCsv: "CSV indir",
     title: "Saat saat",
-    downloadCsv: "CSV indir",
     hour: "Saat",
     forecast: "Tahmin",
     expected: "Beklenen MWh",
