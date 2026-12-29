@@ -26,6 +26,7 @@ class LoadPastDayTests(IsolatedAsyncioTestCase):
 
         for name, value in (
             ("fetch_all_data", self.fetch),
+            ("fetch_lock", asyncio.Lock()),
             ("read_history_cache", read),
             ("write_history_cache", write),
             ("is_day_complete", lambda day, raw: self.complete),
