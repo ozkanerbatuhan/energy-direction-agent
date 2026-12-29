@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { LANG_COOKIE, LANGS, makeFormat, MESSAGES, type Lang } from "@/lib/i18n";
 import type { Prediction } from "@/lib/api";
 import { useApi, useNow } from "@/lib/hooks";
-import { dateOf } from "@/lib/time";
+import { dateOf, validDate } from "@/lib/time";
 import { readOutageFilters, writeOutageFilters, type OutageFilters } from "@/lib/outages";
 import { VIEWS, toView, type View } from "@/lib/views";
 import ForecastView from "./ForecastView";
@@ -29,7 +29,11 @@ function writeAddress(date: string | null, view: View, filters: OutageFilters, p
   if (view === "outages") writeOutageFilters(params, filters);
   const query = params.toString();
   const url = query ? `?${query}` : window.location.pathname;
-  if (push) window.history.pushState(null, "", url); else window.history.replaceState(null, "", url);
+  if (push) {
+    window.history.pushState(null, "", url);
+  } else {
+    window.history.replaceState(null, "", url);
+  }
 }
 
 /** Remembers the language for the next visit and updates what lives outside of React. */
@@ -55,10 +59,19 @@ export default function Dashboard({ initialLang, initialDate, initialView, initi
   const pollMs = isToday ? POLL_MS : undefined;
 
   useEffect(() => {
-    const onPopState = () => { const params = new URLSearchParams(window.location.search);
-      const nextDate = params.get("date"); setPickedDate(nextDate && /^\d{4}-\d{2}-\d{2}$/.test(nextDate) ? nextDate : null);
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const nextDate = params.get("date");
+      const valid = validDate(nextDate, today);
+      setPickedDate(valid === today ? null : valid);
       setView(toView(params.get("view")));
-      setOutageFilters(readOutageFilters(params)); }; window.addEventListener("popstate", onPopState); return () => window.removeEventListener("popstate", onPopState); }, []); const prediction = useApi<Prediction>(view === "forecast" ? `/api/v1/prediction?date=${date}` : null, pollMs);
+      setOutageFilters(readOutageFilters(params));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [today]);
+
+  const prediction = useApi<Prediction>(view === "forecast" ? `/api/v1/prediction?date=${date}` : null, pollMs);
 
   function changeLang(next: Lang) {
     applyLang(next);
@@ -71,7 +84,11 @@ export default function Dashboard({ initialLang, initialDate, initialView, initi
   }
   function changeView(next: View) {
     setView(next);
-    writeAddress(pickedDate, next, outageFilters); } function changeOutageFilters(next: OutageFilters) { setOutageFilters(next); writeAddress(pickedDate, view, next, true);
+    writeAddress(pickedDate, next, outageFilters);
+  }
+  function changeOutageFilters(next: OutageFilters) {
+    setOutageFilters(next);
+    writeAddress(pickedDate, view, next, true);
   }
 
   const calculatedAt = isToday ? prediction.data?.calculated_at : undefined;
