@@ -62,7 +62,7 @@ export default function Dashboard({ initialLang, initialDate, initialView, serve
   const outagesDate = view === "outages" ? date : today;
   const outages = useApi<Outages>(
     view === "outages" || notifyOn ? `/api/v1/raw-data/outages?date=${outagesDate}` : null,
-    notifyOn || isToday ? OUTAGES_POLL_MS : undefined,
+    (notifyOn && outagesDate === today) || isToday ? OUTAGES_POLL_MS : undefined,
     notifyOn,
   );
 
