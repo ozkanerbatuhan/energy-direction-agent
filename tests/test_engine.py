@@ -85,8 +85,8 @@ def test_empty_input_yields_24_balanced_zero_forecasts():
     assert [p["hour"] for p in predictions] == [f"2026-12-22T{h:02d}" for h in range(24)]
     for prediction in predictions:
         assert prediction["forecast_delta_mw"] == 0
-        
-        assert prediction["forecast_direction"] == "balanced"         
+
+        assert prediction["forecast_direction"] == "balanced"
         assert "reasoning" not in prediction
         assert prediction["deficit_probability"] is None
         assert prediction["reason_parts"]["baseline_mw"] == 0
