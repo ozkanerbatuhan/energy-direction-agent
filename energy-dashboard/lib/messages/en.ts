@@ -91,7 +91,6 @@ export const en = {
 
   table: { downloadCsv: "Download CSV",
     title: "Hour by hour",
-    downloadCsv: "Download CSV",
     hour: "Hour",
     forecast: "Forecast",
     expected: "Expected MWh",
