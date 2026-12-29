@@ -32,3 +32,17 @@ test("unknown actual and result stay empty", () => {
   ]);
   assert.equal(csv.split("\n")[1], "08:00,deficit,0.83,1234.5,,");
 });
+
+test("a surplus hour rounds the probability to four digits", () => {
+  const csv = buildDayCsv([
+    toHour(
+      hour({
+        hour: "2026-12-23T09",
+        forecast_delta_mw: -500,
+        deficit_probability: 0.123456,
+        realized_delta_mw: -400,
+      }),
+    ),
+  ]);
+  assert.equal(csv.split("\n")[1], "09:00,surplus,0.8765,-500,-400,correct");
+});
