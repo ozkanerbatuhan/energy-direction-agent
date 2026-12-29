@@ -271,7 +271,7 @@ def calculate_daily_forecast(raw_data: dict, target_date: str = None) -> dict | 
         })
 
     return {
-        "model": {"type": model["type"], "trained_at": model["trained_at"],
+        "model": {"type": model["type"], "trained_at": model["trained_at"], "input_count": len(model["features"]),
                   "walk_forward_accuracy": model["walk_forward"]["model"],
                   "baseline_accuracy": model["walk_forward"].get("net7_baseline"),
                   "accuracy_by_confidence": model["walk_forward"].get("by_confidence", [])} if model else None,

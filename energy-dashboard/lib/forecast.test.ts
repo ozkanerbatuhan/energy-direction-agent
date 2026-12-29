@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { ApiHour } from "./api.ts";
-import { mostlyMissing, niceTicks, strengthOf, summarize, toHour } from "./forecast.ts";
+import { missingInputsLabel, mostlyMissing, niceTicks, strengthOf, summarize, toHour } from "./forecast.ts";
 
 function hour(values: Partial<ApiHour> = {}, missing = 0): ApiHour {
   return {
@@ -51,8 +51,13 @@ test("the wording follows the confidence", () => {
 test("a day counts as mostly missing when more than half of its hours lack inputs", () => {
   const good = toHour(hour());
   const bad = toHour(hour({}, 25));
-  assert.equal(mostlyMissing([good, bad]), false);
-  assert.equal(mostlyMissing([good, bad, bad]), true);
+  assert.equal(mostlyMissing([good, bad], 31), false);
+  assert.equal(mostlyMissing([good, bad, bad], null), true);
+});
+
+test("missing inputs show the total only when the API sends it", () => {
+  assert.equal(missingInputsLabel(3, 31), "3 / 31");
+  assert.equal(missingInputsLabel(3, null), "3");
 });
 
 test("axis ticks are round, cover the range and contain zero", () => {
