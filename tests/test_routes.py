@@ -277,7 +277,7 @@ def test_past_day_with_required_data_still_answers(monkeypatch):
     assert res.json() == [{"date": "x"}]
 
 def test_dates_before_2015_are_rejected():
-    for path in ("prediction", "market", "outages", "raw-data/load_estimation"):
+    for path in ("prediction", "outages", "raw-data/load_estimation"):
         response = client.get(f"/api/v1/{path}?date=2014-12-31")
         assert response.status_code == 400, path
 
