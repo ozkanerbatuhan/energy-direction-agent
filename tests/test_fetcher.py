@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from app import auth as fetcher_auth
 from app import fetcher
 
 
@@ -106,3 +107,81 @@ def test_fetch_all_data_runs_requests_together_but_limited(monkeypatch):
     assert result["finance"]["smf"] is None
     assert result["load_estimation"]["url"].endswith(fetcher.EPIAS_LOAD_ESTIMATION_PATH)
     assert result["outages"]["planned"]["url"].endswith(fetcher.EPIAS_PLANNED_OUTAGE_PATH)
+
+
+def test_rejected_ticket_is_reported_and_not_retried(monkeypatch, caplog):
+    with caplog.at_level("DEBUG"):
+        result, waits, calls = post(monkeypatch, [response(401, "TGT-secret has expired")])
+    assert result is fetcher.TGT_REJECTED
+    assert waits == []
+    assert len(calls) == 1
+    assert "TGT-" not in caplog.text
+
+
+def fake_epias(monkeypatch, *, logins):
+    """EPİAŞ refuses TGT-old and accepts any other ticket; logins are scripted.
+
+    Returns a dict that counts the requests per ticket and the logins.
+    """
+    seen = {"TGT-old": 0, "TGT-new": 0, "logins": 0}
+
+    def request(**kwargs):
+        ticket = kwargs["headers"]["TGT"]
+        seen[ticket] += 1
+        if ticket == "TGT-old":
+            return response(401, "expired")
+        return response(200, '{"ok": true}')
+
+    def request_tgt(username, password):
+        seen["logins"] += 1
+        result = logins[seen["logins"] - 1]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(fetcher, "_http", SimpleNamespace(request=request))
+    monkeypatch.setattr(fetcher.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(fetcher_auth, "_request_tgt_sync", request_tgt)
+    monkeypatch.setattr(fetcher_auth, "_current_tgt", "TGT-old")
+    return seen
+
+
+def test_rejected_ticket_logs_in_once_and_repeats_the_requests(monkeypatch):
+    seen = fake_epias(monkeypatch, logins=["TGT-new"])
+
+    result = asyncio.run(fetcher.fetch_all_data("2026-12-20"))
+
+    assert seen == {"TGT-old": 11, "TGT-new": 11, "logins": 1}
+    assert fetcher_auth._current_tgt == "TGT-new"
+    assert result["realtime_consumption"] == {"ok": True}
+    assert result["finance"]["system_direction"] == {"ok": True}
+
+
+def test_failed_login_does_not_repeat_the_requests(monkeypatch):
+    seen = fake_epias(monkeypatch, logins=[ValueError("Could not get a TGT, HTTP 500")])
+
+    result = asyncio.run(fetcher.fetch_all_data("2026-12-20"))
+
+    assert seen == {"TGT-old": 11, "TGT-new": 0, "logins": 1}
+    assert fetcher_auth._current_tgt == "TGT-old"
+    assert result["realtime_consumption"] is None
+    assert result["finance"]["smf"] is None
+
+
+def test_only_refused_requests_are_repeated(monkeypatch):
+    seen = fake_epias(monkeypatch, logins=["TGT-new"])
+    refused = fetcher.EPIAS_SMF_PATH
+
+    def request(**kwargs):
+        ticket = kwargs["headers"]["TGT"]
+        seen[ticket] += 1
+        if ticket == "TGT-old" and kwargs["url"].endswith(refused):
+            return response(401, "expired")
+        return response(200, '{"ok": true}')
+
+    monkeypatch.setattr(fetcher, "_http", SimpleNamespace(request=request))
+
+    result = asyncio.run(fetcher.fetch_all_data("2026-12-20"))
+
+    assert seen == {"TGT-old": 11, "TGT-new": 1, "logins": 1}
+    assert result["finance"]["smf"] == {"ok": True}

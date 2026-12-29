@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 import urllib3
 
-from app.auth import get_current_tgt
+from app.auth import get_current_tgt, renew_rejected_tgt
 from app.config import (
     EPIAS_BASE_URL,
     EPIAS_LOAD_ESTIMATION_PATH,
@@ -57,6 +57,11 @@ MAX_CONCURRENT_REQUESTS = 4
 # for a new TLS handshake each time. maxsize is per host: all requests go to
 # the same host, so it has to cover the concurrent ones.
 _http = urllib3.PoolManager(cert_reqs="CERT_REQUIRED", maxsize=MAX_CONCURRENT_REQUESTS)
+
+# Returned by _post_sync when EPİAŞ refuses the TGT (HTTP 401). Waiting does
+# not help; fetch_all_data logs in again and repeats the request.
+TGT_REJECTED = object()
+
 
 def _fetch_range(target_date: str = None) -> tuple[str, str]:
     """
@@ -118,10 +123,11 @@ def _retry_wait(headers, attempt: int) -> float:
     return RETRY_BACKOFF * attempt
 
 
-def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
+def _post_sync(url: str, body: dict, tgt: str) -> dict | object | None:
     """
     Send a synchronous POST request to the EPİAŞ API with urllib3.
     Retries on connection errors and on retryable HTTP statuses (429, 5xx).
+    Returns TGT_REJECTED, without retrying, when EPİAŞ refuses the TGT.
     """
     headers = {
         "Content-Type": "application/json",
@@ -140,6 +146,11 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
 
             if res.status in (200, 201):
                 return json.loads(res.data.decode("utf-8"))
+
+            if res.status == 401:
+                # Neither the ticket nor the response body goes into the log.
+                logger.warning("EPİAŞ refused the TGT (HTTP 401): %s", url)
+                return TGT_REJECTED
 
             # Log the error; retryable statuses are tried again below
             err_text = res.data.decode("utf-8", errors="replace")[:500]
@@ -167,7 +178,7 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
     return None
 
 
-async def _post(url: str, body: dict, tgt: str) -> dict | None:
+async def _post(url: str, body: dict, tgt: str) -> dict | object | None:
     """Run the synchronous _post_sync without blocking the event loop."""
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, _post_sync, url, body, tgt)
@@ -216,20 +227,38 @@ async def fetch_all_data(target_date: str = None) -> dict:
 
     semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
 
-    async def fetch_one(path, body):
+    async def fetch_one(path, body, ticket):
         async with semaphore:
-            return await _post(f"{EPIAS_BASE_URL}{path}", body, tgt)
+            return await _post(f"{EPIAS_BASE_URL}{path}", body, ticket)
 
-    # One failed request must not cancel the others: _post_sync already
-    # returns None on failure, and return_exceptions covers the rest.
-    results = await asyncio.gather(
-        *(fetch_one(path, body) for path, body in requests.values()),
-        return_exceptions=True,
-    )
-    data = {}
-    for name, result in zip(requests, results):
+    async def fetch_many(names, ticket):
+        # One failed request must not cancel the others: _post_sync already
+        # returns None on failure, and return_exceptions covers the rest.
+        results = await asyncio.gather(
+            *(fetch_one(*requests[name], ticket) for name in names),
+            return_exceptions=True,
+        )
+        return dict(zip(names, results))
+
+    data = await fetch_many(list(requests), tgt)
+
+    # EPİAŞ can refuse the TGT before the scheduler refreshes it. Log in once
+    # and repeat only the refused requests; if the login fails, don't repeat.
+    rejected = [name for name, result in data.items() if result is TGT_REJECTED]
+    if rejected:
+        new_tgt = await renew_rejected_tgt(tgt)
+        if new_tgt is None:
+            logger.error("EPİAŞ refused the TGT and logging in again failed.")
+        else:
+            logger.info("Logged in again; repeating %d refused request(s).", len(rejected))
+            data.update(await fetch_many(rejected, new_tgt))
+
+    for name in requests:
+        result = data[name]
         if isinstance(result, Exception):
             logger.warning("Fetching %s failed: %s", name, result)
+            result = None
+        elif result is TGT_REJECTED:
             result = None
         data[name] = result
         logger.info("%s: %s", name, "OK" if result else "FAILED")

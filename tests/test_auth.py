@@ -44,3 +44,41 @@ def test_failed_login_does_not_log_the_response(monkeypatch, caplog, status, bod
     assert ticket is None
     assert message in log
     assert not any(secret in log for secret in ("TGT-", USERNAME, PASSWORD))
+
+def renew(monkeypatch, current, new_tickets, rejected="TGT-old", callers=1):
+    """Call renew_rejected_tgt from several callers at once; return (results, logins)."""
+    logins = []
+
+    def request_tgt(username, password):
+        logins.append(1)
+        result = new_tickets[len(logins) - 1]
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(auth, "_request_tgt_sync", request_tgt)
+    monkeypatch.setattr(auth, "_current_tgt", current)
+
+    async def run():
+        return await asyncio.gather(*(auth.renew_rejected_tgt(rejected) for _ in range(callers)))
+
+    return asyncio.run(run()), len(logins)
+
+
+def test_callers_refused_at_once_share_one_login(monkeypatch):
+    results, logins = renew(monkeypatch, "TGT-old", ["TGT-new"], callers=5)
+    assert logins == 1
+    assert results == ["TGT-new"] * 5
+
+
+def test_ticket_already_replaced_is_returned_without_a_login(monkeypatch):
+    results, logins = renew(monkeypatch, "TGT-newer", ["TGT-unused"])
+    assert logins == 0
+    assert results == ["TGT-newer"]
+
+
+def test_failed_renewal_returns_none(monkeypatch):
+    results, logins = renew(monkeypatch, "TGT-old", [ValueError("Could not get a TGT, HTTP 500")])
+    assert logins == 1
+    assert results == [None]
+    assert auth._current_tgt == "TGT-old"
