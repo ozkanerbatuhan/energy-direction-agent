@@ -59,7 +59,7 @@ export default function HourTable({ hours, date, nowHour, m, f, inputCount }: Pr
     <section className="panel overflow-hidden" aria-labelledby="hours-title">
       <div className="flex items-center justify-between gap-4 px-4 pt-4 pb-2 sm:px-5"><h2 id="hours-title" className="font-semibold">
         {m.table.title}
-      </h2><button type="button" onClick={downloadCsv} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-ink-2 transition-colors hover:text-ink"><Download className="size-4" aria-hidden="true" />{m.table.downloadCsv}</button></div>
+      </h2><button type="button" onClick={downloadCsv} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-ink-2 transition-colors hover:text-ink"><Download className="size-4" aria-hidden="true" /> {m.table.downloadCsv}</button></div>
       <table className="w-full text-sm">
         <thead className="border-b border-line text-left text-ink-2">
           <tr>
