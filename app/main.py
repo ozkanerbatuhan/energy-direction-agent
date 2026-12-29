@@ -13,6 +13,7 @@ from fastapi import FastAPI, Response
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.config import settings
 from app.auth import refresh_tgt
 from app.scheduler import REQUIRED_FIELDS, fetch_and_process, start_scheduler, stop_scheduler
 from app.history import FetchLimitReached, load_past_day
@@ -326,9 +327,51 @@ async def get_prediction(
 
 @app.get("/", tags=["Health"])
 async def health():
-    """Simple health check."""
+    """Report application health and stored data freshness."""
+
+    store = await read_data()
+
+    raw_data = store.get("raw_data") if isinstance(store, dict) else None
+
+    fetched_at = (
+        raw_data.get("fetched_at")
+        if isinstance(raw_data, dict)
+        else None
+    )
+
+    data_age_minutes = None
+    data_fresh = False
+
+    if isinstance(fetched_at, str):
+        try:
+            fetched_datetime = datetime.fromisoformat(fetched_at)
+
+            if fetched_datetime.tzinfo is None:
+                fetched_datetime = fetched_datetime.replace(
+                    tzinfo=TZ_ISTANBUL
+                )
+
+            age_seconds = (
+                datetime.now(tz=TZ_ISTANBUL)
+                - fetched_datetime.astimezone(TZ_ISTANBUL)
+            ).total_seconds()
+
+            data_age_minutes = max(0, int(age_seconds // 60))
+
+            freshness_limit = settings.FETCH_INTERVAL_MINUTES * 3
+
+            data_fresh = (
+                0 <= age_seconds <= freshness_limit * 60
+            )
+
+        except (ValueError, TypeError, OverflowError):
+            pass
+
     return {
         "status": "ok",
         "service": "EPİAŞ Energy Direction Forecast API",
         "version": "1.0.0",
+        "fetched_at": fetched_at,
+        "data_age_minutes": data_age_minutes,
+        "data_fresh": data_fresh,
     }
