@@ -210,7 +210,7 @@ async def get_raw_dataset(
     if dataset not in _RAW_DATASETS:
         return JSONResponse(
             status_code=404,
-            content={"error": f"Geçerli veri setleri: {', '.join(_RAW_DATASETS)}"},
+            content={"error": f"Valid datasets: {', '.join(_RAW_DATASETS)}"},
             headers=_NO_STORE_HEADERS,
         )
 
