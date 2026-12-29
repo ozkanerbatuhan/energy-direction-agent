@@ -6,7 +6,7 @@ Two periodic jobs:
   2. Data fetch + forecast, every 15 minutes
 """
 
-import asyncio
+
 import logging
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -15,7 +15,7 @@ from apscheduler.triggers.interval import IntervalTrigger
 from app.auth import refresh_tgt
 from app.config import settings
 from app.engine import calculate_daily_forecast
-from app.fetcher import fetch_all_data
+from app.fetcher import fetch_all_data, fetch_lock as _fetch_lock
 from app.storage import read_data, write_data, cleanup_old_history
 
 logger = logging.getLogger(__name__)
@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 scheduler = AsyncIOScheduler()
 
 # Only one fetch cycle at a time, so the first fetch at startup and a regular job cannot overlap.
-_fetch_lock = asyncio.Lock()
+# _fetch_lock is fetcher.fetch_lock, shared with past-day loads.
 
 # A forecast makes no sense without these fields; when they are missing, the old data is kept.
 REQUIRED_FIELDS = ("realtime_consumption",)
