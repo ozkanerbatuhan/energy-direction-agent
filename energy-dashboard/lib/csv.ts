@@ -11,7 +11,7 @@ export function buildDayCsv(hours: Hour[]): string {
     [
       hourLabel(h.hour),
       h.direction,
-      h.confidence,
+      Number(h.confidence.toFixed(4)),
       h.expected,
       h.actual ?? "",
       h.hit === null ? "" : h.hit ? "correct" : "wrong",
