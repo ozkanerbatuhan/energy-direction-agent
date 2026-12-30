@@ -105,18 +105,21 @@ app.add_middleware(
 # ──────────────────────────────────────────────
 # Stored-data day checks
 # ──────────────────────────────────────────────
+EARLIEST_DAY = "2015-01-01"  # EPİAŞ was founded in 2015; no market data before then.
+
+
 def _today_istanbul() -> str:
     return datetime.now(tz=TZ_ISTANBUL).strftime("%Y-%m-%d")
 
 
 def _is_valid_day(date: str, today: str) -> bool:
     """
-    True for a real calendar day in the form YYYY-MM-DD that is not after today.
+    True for a real calendar day in the form YYYY-MM-DD between EARLIEST_DAY and today.
     Other spellings such as 2026-1-5 would be fetched again on every request, because the
     cache does not know them.
     """
     try:
-        return calendar_date.fromisoformat(date).isoformat() == date and date <= today
+        return calendar_date.fromisoformat(date).isoformat() == date and EARLIEST_DAY <= date <= today
     except ValueError:
         return False
 
