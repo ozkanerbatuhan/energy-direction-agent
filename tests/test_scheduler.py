@@ -1,3 +1,4 @@
+import asyncio
 import sys
 import types
 import unittest
@@ -37,7 +38,7 @@ def _load_scheduler():
     stub("app.config", settings=types.SimpleNamespace(
         AUTH_REFRESH_MINUTES=90, FETCH_INTERVAL_MINUTES=15))
     stub("app.engine", calculate_daily_forecast=lambda raw: {"ok": True})
-    stub("app.fetcher", fetch_all_data=AsyncMock())
+    stub("app.fetcher", fetch_all_data=AsyncMock(), fetch_lock=asyncio.Lock())
     stub("app.storage", read_data=AsyncMock(), write_data=AsyncMock(),
          cleanup_old_history=lambda days=3: None)
 

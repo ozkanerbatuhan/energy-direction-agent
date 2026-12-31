@@ -15,7 +15,7 @@ import time
 from collections import OrderedDict, deque
 from weakref import WeakValueDictionary
 
-from app.fetcher import fetch_all_data
+from app.fetcher import fetch_all_data, fetch_lock
 from app.storage import is_day_complete, read_history_cache, write_history_cache
 
 logger = logging.getLogger(__name__)
@@ -74,7 +74,7 @@ async def load_past_day(day: str) -> dict:
 
         _fetches.append(now)
         logger.info("Fetching the past day %s…", day)
-        raw = await fetch_all_data(target_date=day)
+        raw = await _fetch_locked(day)
         _held.pop(day, None)
         if is_day_complete(day, raw):
             await write_history_cache(day, raw)
@@ -83,3 +83,11 @@ async def load_past_day(day: str) -> dict:
             while len(_held) > MAX_HELD_DAYS:
                 _held.popitem(last=False)
         return raw
+
+
+
+async def _fetch_locked(day: str) -> dict:
+    # Wait for any in-flight startup/hourly fetch (and its first login)
+    # instead of starting a second EPİAŞ fetch alongside it.
+    async with fetch_lock:
+        return await fetch_all_data(target_date=day)
