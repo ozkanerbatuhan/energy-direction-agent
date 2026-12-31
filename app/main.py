@@ -41,7 +41,7 @@ def _missing_required(raw) -> bool:
 def _upstream_error() -> JSONResponse:
     return JSONResponse(
         status_code=502,
-        content={"error": "EPİAŞ, o gün için gereken veriyi döndürmedi."},
+        content={"error": "EPİAŞ did not return the data needed for that day."},
         headers=_NO_STORE_HEADERS,
     )
 
@@ -184,7 +184,7 @@ def _cache_control(date: str | None, raw: dict | None, today: str) -> str:
 def _invalid_day_response() -> JSONResponse:
     return JSONResponse(
         status_code=400,
-        content={"error": "Tarih YYYY-AA-GG biçiminde olmalı ve bugünden sonra olmamalı."},
+        content={"error": "Date must be in YYYY-MM-DD form and not after today."},
         headers=_NO_STORE_HEADERS,
     )
 
@@ -192,7 +192,7 @@ def _invalid_day_response() -> JSONResponse:
 def _limit_response(limit: FetchLimitReached) -> JSONResponse:
     return JSONResponse(
         status_code=503,
-        content={"error": "Son bir saatte çok fazla geçmiş gün istendi. Biraz sonra tekrar dene."},
+        content={"error": "Too many past days requested in the last hour. Try again later."},
         headers={**_NO_STORE_HEADERS, "Retry-After": str(limit.retry_after)},
     )
 
@@ -219,7 +219,7 @@ async def get_raw_dataset(
     if dataset not in _RAW_DATASETS:
         return JSONResponse(
             status_code=404,
-            content={"error": f"Geçerli veri setleri: {', '.join(_RAW_DATASETS)}"},
+            content={"error": f"Valid datasets: {', '.join(_RAW_DATASETS)}"},
             headers=_NO_STORE_HEADERS,
         )
 
@@ -242,7 +242,7 @@ async def get_raw_dataset(
                     status_code=200,
                     content={
                         "status": "waiting",
-                        "message": "Bugünün verisi henüz gelmedi.",
+                        "message": "Today's data has not arrived yet.",
                     },
                     headers=_NO_STORE_HEADERS,
                 )
@@ -252,7 +252,7 @@ async def get_raw_dataset(
                 status_code=200,
                 content={
                     "status": "waiting",
-                    "message": "Henüz veri çekilmedi veya bulunamadı.",
+                    "message": "No data has been fetched yet, or none was found.",
                 },
                 headers=_NO_STORE_HEADERS,
             )
@@ -260,7 +260,7 @@ async def get_raw_dataset(
         if dataset not in raw:
             return JSONResponse(
                 status_code=404,
-                content={"error": f"'{dataset}' adında bir veri seti bulunamadı."},
+                content={"error": f"'{dataset}' is not a known data set."},
                 headers=_NO_STORE_HEADERS,
             )
 
@@ -272,7 +272,7 @@ async def get_raw_dataset(
         logger.exception(f"raw-data/{dataset} endpoint failed")
         return JSONResponse(
             status_code=500,
-            content={"error": "Veri okunurken bir hata oluştu."},
+            content={"error": "An error occurred while reading the data."},
             headers=_NO_STORE_HEADERS,
         )
 
@@ -306,7 +306,7 @@ async def get_prediction(
                     status_code=200,
                     content={
                         "status": "waiting",
-                        "message": "Bugünün tahmini henüz hazırlanmadı.",
+                        "message": "Today's forecast has not been prepared yet.",
                     },
                     headers=_NO_STORE_HEADERS,
                 )
@@ -316,7 +316,7 @@ async def get_prediction(
                 status_code=200,
                 content={
                     "status": "waiting",
-                    "message": "Henüz tahmin hesaplanmadı veya bulunamadı.",
+                    "message": "No forecast has been calculated yet, or none was found.",
                 },
                 headers=_NO_STORE_HEADERS,
             )
@@ -328,7 +328,7 @@ async def get_prediction(
         logger.exception("prediction endpoint failed")
         return JSONResponse(
             status_code=500,
-            content={"error": "Tahmin okunurken bir hata oluştu."},
+            content={"error": "An error occurred while reading the forecast."},
             headers=_NO_STORE_HEADERS,
         )
 
