@@ -277,6 +277,14 @@ def test_past_day_with_required_data_still_answers(monkeypatch):
     assert res.status_code == 200
     assert res.json() == [{"date": "x"}]
 
+def test_dates_before_2015_are_rejected():
+    for path in ("prediction", "raw-data/load_estimation"):
+        response = client.get(f"/api/v1/{path}?date=2014-12-31")
+        assert response.status_code == 400, path
+
+
+
+
 
 def test_health_without_data(monkeypatch):
     read = AsyncMock(return_value={})

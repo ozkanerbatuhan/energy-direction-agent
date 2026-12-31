@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Outage } from "./api.ts";
-import { isOngoing, outageRows, reasonOf, selectOutages } from "./outages.ts";
+import { cutKey, isOngoing, newLargeCuts, outageRows, reasonOf, selectOutages } from "./outages.ts";
 
 const cut = (id: number, province: string, effectedSubscribers: number | null, hourlyLoadAvg: number | null): Outage => ({
   id,
@@ -40,4 +40,17 @@ test("a reason that is only a dash is no reason", () => {
 
 test("a missing list is an empty list", () => {
   assert.deepEqual(outageRows({ planned: null }), []);
+});
+
+test("only new large cuts are reported, once", () => {
+  const all = outageRows({
+    planned: { items: [cut(1, "İZMİR", 1500, null), cut(2, "ANKARA", 999, null)] },
+    unplanned: { items: [cut(1, "İZMİR", 2000, null), cut(3, "ANKARA", null, null)] },
+  });
+  const seen = new Set<string>();
+  const fresh = newLargeCuts(all, seen);
+  // the planned and the unplanned cut with id 1 are two cuts, the small and the unknown one are left out
+  assert.deepEqual(fresh.map(cutKey), ["planned-1", "unplanned-1"]);
+  for (const row of fresh) seen.add(cutKey(row));
+  assert.deepEqual(newLargeCuts(all, seen), []);
 });
