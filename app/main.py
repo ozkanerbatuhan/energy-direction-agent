@@ -6,6 +6,7 @@ Endpoints:
   GET /api/v1/prediction          → last delta and system direction forecast
 """
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -14,7 +15,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.auth import refresh_tgt
-from app.scheduler import fetch_and_process, start_scheduler, stop_scheduler
+from app.scheduler import REQUIRED_FIELDS, fetch_and_process, start_scheduler, stop_scheduler
 from app.history import FetchLimitReached, load_past_day
 from app.storage import is_day_complete, read_data
 from app.fetcher import TZ_ISTANBUL
@@ -33,37 +34,54 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
+def _missing_required(raw) -> bool:
+    return not isinstance(raw, dict) or any(raw.get(field) is None for field in REQUIRED_FIELDS)
+
+
+def _upstream_error() -> JSONResponse:
+    return JSONResponse(
+        status_code=502,
+        content={"error": "EPİAŞ did not return the data needed for that day."},
+        headers=_NO_STORE_HEADERS,
+    )
+
+
 # ──────────────────────────────────────────────
 # Lifespan (startup / shutdown)
 # ──────────────────────────────────────────────
+async def _initial_fetch() -> None:
+    """Get the first login ticket (TGT), then run the first fetch cycle."""
+    try:
+        logger.info("Getting the first TGT…")
+        await refresh_tgt()
+        logger.info("Running the first fetch cycle…")
+        await fetch_and_process()
+    except Exception:
+        logger.exception("Initial fetch failed; the regular job will try again.")
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """
     On startup:
-      1. Get the first login ticket (TGT); awaited, because no data can be fetched without it
-      2. Start the scheduler
-      3. Run the first fetch cycle
+      1. Start the scheduler
+      2. Get the first TGT and run the first fetch cycle in the background, so the
+         endpoints answer while EPİAŞ is still being fetched
     On shutdown:
       Stop the scheduler.
     """
     logger.info("🚀 Starting the application…")
 
-    # 1: get the first TGT (wait until the ticket is ready)
-    logger.info("Getting the first TGT…")
-    await refresh_tgt()
-
-    # 2: start the scheduler
     start_scheduler()
-
-    # 3: run the first fetch cycle right away
-    logger.info("Running the first fetch cycle…")
-    await fetch_and_process()
+    initial_fetch = asyncio.create_task(_initial_fetch())
 
     logger.info("✅ Application ready, endpoints are active.")
     yield
 
     # Shutdown
     logger.info("Shutting down…")
+    initial_fetch.cancel()
+    await asyncio.gather(initial_fetch, return_exceptions=True)
     stop_scheduler()
     logger.info("👋 Application stopped.")
 
@@ -93,18 +111,21 @@ app.add_middleware(
 # ──────────────────────────────────────────────
 # Stored-data day checks
 # ──────────────────────────────────────────────
+EARLIEST_DAY = "2015-01-01"  # EPİAŞ was founded in 2015; no market data before then.
+
+
 def _today_istanbul() -> str:
     return datetime.now(tz=TZ_ISTANBUL).strftime("%Y-%m-%d")
 
 
 def _is_valid_day(date: str, today: str) -> bool:
     """
-    True for a real calendar day in the form YYYY-MM-DD that is not after today.
+    True for a real calendar day in the form YYYY-MM-DD between EARLIEST_DAY and today.
     Other spellings such as 2026-1-5 would be fetched again on every request, because the
     cache does not know them.
     """
     try:
-        return calendar_date.fromisoformat(date).isoformat() == date and date <= today
+        return calendar_date.fromisoformat(date).isoformat() == date and EARLIEST_DAY <= date <= today
     except ValueError:
         return False
 
@@ -163,7 +184,7 @@ def _cache_control(date: str | None, raw: dict | None, today: str) -> str:
 def _invalid_day_response() -> JSONResponse:
     return JSONResponse(
         status_code=400,
-        content={"error": "Tarih YYYY-AA-GG biçiminde olmalı ve bugünden sonra olmamalı."},
+        content={"error": "Date must be in YYYY-MM-DD form and not after today."},
         headers=_NO_STORE_HEADERS,
     )
 
@@ -171,7 +192,7 @@ def _invalid_day_response() -> JSONResponse:
 def _limit_response(limit: FetchLimitReached) -> JSONResponse:
     return JSONResponse(
         status_code=503,
-        content={"error": "Son bir saatte çok fazla geçmiş gün istendi. Biraz sonra tekrar dene."},
+        content={"error": "Too many past days requested in the last hour. Try again later."},
         headers={**_NO_STORE_HEADERS, "Retry-After": str(limit.retry_after)},
     )
 
@@ -179,6 +200,12 @@ def _limit_response(limit: FetchLimitReached) -> JSONResponse:
 # ──────────────────────────────────────────────
 # Endpoints
 # ──────────────────────────────────────────────
+_RAW_DATASETS = (
+    "load_estimation", "realtime_consumption", "realtime_generation",
+    "outages", "dpp", "finance",
+)
+
+
 @app.get("/api/v1/raw-data/{dataset}", tags=["Data"])
 async def get_raw_dataset(
     dataset: str,
@@ -186,15 +213,24 @@ async def get_raw_dataset(
     date: str | None = None,
 ):
     """
-    Return one raw data set, for example 'load_estimation' or 'finance'.
+    Return one raw data set. fetched_at and date_range are metadata, not datasets.
     ?date=YYYY-MM-DD returns the data of that day (fetched when it is not cached).
     """
+    if dataset not in _RAW_DATASETS:
+        return JSONResponse(
+            status_code=404,
+            content={"error": f"Valid datasets: {', '.join(_RAW_DATASETS)}"},
+            headers=_NO_STORE_HEADERS,
+        )
+
     try:
         today = _today_istanbul()
         if date and not _is_valid_day(date, today):
             return _invalid_day_response()
         if date and date != today:
             raw = await load_past_day(date)
+            if _missing_required(raw):
+                return _upstream_error()
         else:
             # Today: read the stored data
             store = await read_data()
@@ -206,7 +242,7 @@ async def get_raw_dataset(
                     status_code=200,
                     content={
                         "status": "waiting",
-                        "message": "Bugünün verisi henüz gelmedi.",
+                        "message": "Today's data has not arrived yet.",
                     },
                     headers=_NO_STORE_HEADERS,
                 )
@@ -216,7 +252,7 @@ async def get_raw_dataset(
                 status_code=200,
                 content={
                     "status": "waiting",
-                    "message": "Henüz veri çekilmedi veya bulunamadı.",
+                    "message": "No data has been fetched yet, or none was found.",
                 },
                 headers=_NO_STORE_HEADERS,
             )
@@ -224,7 +260,7 @@ async def get_raw_dataset(
         if dataset not in raw:
             return JSONResponse(
                 status_code=404,
-                content={"error": f"'{dataset}' adında bir veri seti bulunamadı."},
+                content={"error": f"'{dataset}' is not a known data set."},
                 headers=_NO_STORE_HEADERS,
             )
 
@@ -236,7 +272,7 @@ async def get_raw_dataset(
         logger.exception(f"raw-data/{dataset} endpoint failed")
         return JSONResponse(
             status_code=500,
-            content={"error": "Veri okunurken bir hata oluştu."},
+            content={"error": "An error occurred while reading the data."},
             headers=_NO_STORE_HEADERS,
         )
 
@@ -257,12 +293,8 @@ async def get_prediction(
         raw = None
         if date and date != today:
             raw = await load_past_day(date)
-            if not raw:
-                return JSONResponse(
-                    status_code=404,
-                    content={"error": "Bu tarih için ham veri bulunamadı."},
-                    headers=_NO_STORE_HEADERS,
-                )
+            if _missing_required(raw):
+                return _upstream_error()
             prediction = calculate_daily_forecast(raw, target_date=date)
         else:
             store = await read_data()
@@ -274,7 +306,7 @@ async def get_prediction(
                     status_code=200,
                     content={
                         "status": "waiting",
-                        "message": "Bugünün tahmini henüz hazırlanmadı.",
+                        "message": "Today's forecast has not been prepared yet.",
                     },
                     headers=_NO_STORE_HEADERS,
                 )
@@ -284,7 +316,7 @@ async def get_prediction(
                 status_code=200,
                 content={
                     "status": "waiting",
-                    "message": "Henüz tahmin hesaplanmadı veya bulunamadı.",
+                    "message": "No forecast has been calculated yet, or none was found.",
                 },
                 headers=_NO_STORE_HEADERS,
             )
@@ -296,7 +328,7 @@ async def get_prediction(
         logger.exception("prediction endpoint failed")
         return JSONResponse(
             status_code=500,
-            content={"error": "Tahmin okunurken bir hata oluştu."},
+            content={"error": "An error occurred while reading the forecast."},
             headers=_NO_STORE_HEADERS,
         )
 
