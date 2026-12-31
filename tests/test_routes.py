@@ -7,6 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app import history, main
+from app.config import settings
 from app.fetcher import TZ_ISTANBUL
 
 client = TestClient(main.app)
@@ -284,3 +285,81 @@ def test_dates_before_2015_are_rejected():
 
 
 
+
+def test_health_without_data(monkeypatch):
+    read = AsyncMock(return_value={})
+    refresh = AsyncMock(
+        side_effect=RuntimeError("LOGIN_SECRET_SENTINEL")
+    )
+    fetch = AsyncMock(
+        side_effect=RuntimeError("EPIAS_ERROR_SENTINEL")
+    )
+
+    monkeypatch.setattr(main, "read_data", read)
+    monkeypatch.setattr(main, "refresh_tgt", refresh)
+    monkeypatch.setattr(main, "fetch_and_process", fetch)
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+
+    body = response.json()
+    assert body["status"] == "ok"
+    assert body["fetched_at"] is None
+    assert body["data_age_minutes"] is None
+    assert body["data_fresh"] is False
+
+    refresh.assert_not_awaited()
+    fetch.assert_not_awaited()
+
+    assert "LOGIN_SECRET_SENTINEL" not in response.text
+    assert "EPIAS_ERROR_SENTINEL" not in response.text
+
+
+def test_health_with_fresh_data(monkeypatch):
+    fetched_at = (
+        datetime.now(tz=TZ_ISTANBUL) - timedelta(minutes=5)
+    ).isoformat()
+
+    monkeypatch.setattr(
+        main,
+        "read_data",
+        AsyncMock(return_value={
+            "raw_data": {"fetched_at": fetched_at}
+        }),
+    )
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+
+    body = response.json()
+    assert body["fetched_at"] == fetched_at
+    assert body["data_age_minutes"] >= 5
+    assert body["data_fresh"] is True
+
+
+def test_health_with_stale_data(monkeypatch):
+    stale_minutes = settings.FETCH_INTERVAL_MINUTES * 3 + 1
+
+    fetched_at = (
+        datetime.now(tz=TZ_ISTANBUL)
+        - timedelta(minutes=stale_minutes)
+    ).isoformat()
+
+    monkeypatch.setattr(
+        main,
+        "read_data",
+        AsyncMock(return_value={
+            "raw_data": {"fetched_at": fetched_at}
+        }),
+    )
+
+    response = client.get("/")
+
+    assert response.status_code == 200
+
+    body = response.json()
+    assert body["fetched_at"] == fetched_at
+    assert body["data_age_minutes"] >= stale_minutes
+    assert body["data_fresh"] is False
