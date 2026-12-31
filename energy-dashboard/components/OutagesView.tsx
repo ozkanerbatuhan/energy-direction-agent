@@ -10,6 +10,7 @@ import {
   outageRows,
   reasonOf,
   selectOutages,
+  type OutageFilters,
   type OutageKind,
   type OutageOrder,
   type OutageRow,
@@ -30,14 +31,14 @@ type Props = {
   isToday: boolean;
   state: ApiState<Outages>;
   notifications: NotificationsState;
+  filters: OutageFilters;
+  onFiltersChange: (filters: OutageFilters) => void;
   m: Messages;
   f: Format;
 };
 
-export default function OutagesView({ date, now, isToday, state, notifications, m, f }: Props) {
-  const [kind, setKind] = useState<OutageKind | "all">("all");
-  const [province, setProvince] = useState("");
-  const [order, setOrder] = useState<OutageOrder>("subscribers");
+export default function OutagesView({ date, now, isToday, state, notifications, filters, onFiltersChange, m, f }: Props) {
+  const { kind, province, order } = filters;
   const [page, setPage] = useState(0);
 
   const rows = state.data ? outageRows(state.data) : [];
@@ -71,19 +72,19 @@ export default function OutagesView({ date, now, isToday, state, notifications, 
         <Select
           label={m.outages.type}
           value={kind}
-          onChange={(v) => { setKind(v as OutageKind | "all"); setPage(0); }}
+          onChange={(v) => { onFiltersChange({ ...filters, kind: v as OutageKind | "all" }); setPage(0); }}
           options={[["all", m.outages.all], ["planned", m.outages.planned], ["unplanned", m.outages.unplanned]]}
         />
         <Select
           label={m.outages.province}
           value={province}
-          onChange={(v) => { setProvince(v); setPage(0); }}
-          options={[["", m.outages.allProvinces], ...provinces.map((p): [string, string] => [p, p])]}
+          onChange={(v) => { onFiltersChange({ ...filters, province: v }); setPage(0); }}
+          options={[["", m.outages.allProvinces], ...(province && !provinces.includes(province) ? [[province, province] as [string, string]] : []), ...provinces.map((p): [string, string] => [p, p])]}
         />
         <Select
           label={m.outages.sort}
           value={order}
-          onChange={(v) => { setOrder(v as OutageOrder); setPage(0); }}
+          onChange={(v) => { onFiltersChange({ ...filters, order: v as OutageOrder }); setPage(0); }}
           options={[["subscribers", m.outages.bySubscribers], ["load", m.outages.byLoad], ["start", m.outages.byStart]]}
         />
         {isToday && <Notifications rows={rows} notifications={notifications} m={m} />}
