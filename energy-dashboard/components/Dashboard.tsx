@@ -1,12 +1,22 @@
 "use client";
 
 import { Zap } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LANG_COOKIE, LANGS, makeFormat, MESSAGES, type Lang } from "@/lib/i18n";
-import type { Prediction } from "@/lib/api";
+import type { Outages, Prediction } from "@/lib/api";
+import {
+  cutKey,
+  newLargeCuts,
+  outageRows,
+  readOutageFilters,
+  reasonOf,
+  writeOutageFilters,
+  type OutageFilters,
+  type OutageRow,
+} from "@/lib/outages";
 import { useApi, useNow } from "@/lib/hooks";
-import { dateOf } from "@/lib/time";
-import { VIEWS, type View } from "@/lib/views";
+import { dateOf, validDate } from "@/lib/time";
+import { VIEWS, toView, type View } from "@/lib/views";
 import ForecastView from "./ForecastView";
 import MarketView from "./MarketView";
 import OutagesView from "./OutagesView";
@@ -15,18 +25,25 @@ import { Notice } from "./ui";
 
 const REPOSITORY = "https://github.com/ozkanerbatuhan/energy-direction-agent";
 const POLL_MS = 5 * 60_000;
+const OUTAGES_POLL_MS = 10 * 60_000;
 /** The backend calculates every 15 minutes; three missed rounds mean that something is wrong. */
 const OLD_MS = 45 * 60_000;
 
-type Props = { initialLang: Lang; initialDate: string | null; initialView: View; serverNow: number };
+type Props = { initialLang: Lang; initialDate: string | null; initialView: View; initialOutageFilters: OutageFilters; serverNow: number };
 
-/** Keeps date and view in the address, so a day can be shared as a link. */
-function writeAddress(date: string | null, view: View) {
+/** Keeps date, view and the power-cut filters in the address, so a day can be shared as a link. */
+function writeAddress(date: string | null, view: View, filters: OutageFilters, push = false) {
   const params = new URLSearchParams();
   if (date) params.set("date", date);
   if (view !== "forecast") params.set("view", view);
+  if (view === "outages") writeOutageFilters(params, filters);
   const query = params.toString();
-  window.history.replaceState(null, "", query ? `?${query}` : window.location.pathname);
+  const url = query ? `?${query}` : window.location.pathname;
+  if (push) {
+    window.history.pushState(null, "", url);
+  } else {
+    window.history.replaceState(null, "", url);
+  }
 }
 
 /** Remembers the language for the next visit and updates what lives outside of React. */
@@ -36,9 +53,10 @@ function applyLang(lang: Lang) {
   document.title = MESSAGES[lang].metaTitle;
 }
 
-export default function Dashboard({ initialLang, initialDate, initialView, serverNow }: Props) {
+export default function Dashboard({ initialLang, initialDate, initialView, initialOutageFilters, serverNow }: Props) {
   const [lang, setLang] = useState(initialLang);
   const [view, setView] = useState(initialView);
+  const [outageFilters, setOutageFilters] = useState(initialOutageFilters);
   // null = follow today, also when midnight passes while the page is open
   const [pickedDate, setPickedDate] = useState(initialDate);
   const now = useNow(serverNow);
@@ -50,7 +68,59 @@ export default function Dashboard({ initialLang, initialDate, initialView, serve
   const isToday = date === today;
   const pollMs = isToday ? POLL_MS : undefined;
 
+  useEffect(() => {
+    const onPopState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const nextDate = params.get("date");
+      const valid = validDate(nextDate, today);
+      setPickedDate(valid === today ? null : valid);
+      setView(toView(params.get("view")));
+      setOutageFilters(readOutageFilters(params));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [today]);
+
   const prediction = useApi<Prediction>(view === "forecast" ? `/api/v1/prediction?date=${date}` : null, pollMs);
+
+  // Notifications live above the views: switching the view or passing midnight
+  // must not turn them off, and they keep loading in a background tab.
+  const [notifyOn, setNotifyOn] = useState(false);
+  const [notifyProblem, setNotifyProblem] = useState<"blocked" | "unsupported" | null>(null);
+  const seenCuts = useRef<Set<string>>(new Set());
+  const outagesDate = view === "outages" ? date : today;
+  const outages = useApi<Outages>(
+    view === "outages" || notifyOn ? `/api/v1/raw-data/outages?date=${outagesDate}` : null,
+    (notifyOn && outagesDate === today) || isToday ? OUTAGES_POLL_MS : undefined,
+    notifyOn,
+  );
+
+  useEffect(() => {
+    // Looking at a past day pauses the notifications until today is shown again
+    if (!notifyOn || !outages.data || outagesDate !== today) return;
+    for (const row of newLargeCuts(outageRows(outages.data), seenCuts.current)) {
+      seenCuts.current.add(cutKey(row));
+      new Notification(m.outages.notifyTitle(`${row.province} ${row.district}`), {
+        body: m.outages.notifyBody(f.integer(row.effectedSubscribers ?? 0), reasonOf(row)),
+        icon: "/icon.png",
+      });
+    }
+  }, [notifyOn, outages.data, outagesDate, today, m, f]);
+
+  async function toggleNotifications(rows: OutageRow[]) {
+    if (notifyOn) return setNotifyOn(false);
+    if (!("Notification" in window)) return setNotifyProblem("unsupported");
+    if ((await Notification.requestPermission()) !== "granted") return setNotifyProblem("blocked");
+    try {
+      new Notification(m.title, { body: m.outages.notifyHelp, icon: "/icon.png" });
+    } catch {
+      // Android browsers have the class, but it throws when a page uses it without a service worker
+      return setNotifyProblem("unsupported");
+    }
+    setNotifyProblem(null);
+    seenCuts.current = new Set(rows.map(cutKey));
+    setNotifyOn(true);
+  }
 
   function changeLang(next: Lang) {
     applyLang(next);
@@ -59,11 +129,15 @@ export default function Dashboard({ initialLang, initialDate, initialView, serve
   function changeDate(next: string) {
     const picked = next === today ? null : next;
     setPickedDate(picked);
-    writeAddress(picked, view);
+    writeAddress(picked, view, outageFilters);
   }
   function changeView(next: View) {
     setView(next);
-    writeAddress(pickedDate, next);
+    writeAddress(pickedDate, next, outageFilters);
+  }
+  function changeOutageFilters(next: OutageFilters) {
+    setOutageFilters(next);
+    writeAddress(pickedDate, view, next, true);
   }
 
   const calculatedAt = isToday ? prediction.data?.calculated_at : undefined;
@@ -152,7 +226,20 @@ export default function Dashboard({ initialLang, initialDate, initialView, serve
           </>
         )}
         {view === "market" && <MarketView key={date} date={date} isToday={isToday} pollMs={pollMs} m={m} f={f} />}
-        {view === "outages" && <OutagesView key={date} date={date} now={now} isToday={isToday} m={m} f={f} />}
+        {view === "outages" && (
+          <OutagesView
+            key={date}
+            date={date}
+            now={now}
+            isToday={isToday}
+            state={outages}
+            notifications={{ on: notifyOn, problem: notifyProblem, onToggle: toggleNotifications }}
+            filters={outageFilters}
+            onFiltersChange={changeOutageFilters}
+            m={m}
+            f={f}
+          />
+        )}
       </main>
 
       <footer className="flex flex-wrap justify-between gap-x-8 gap-y-2 border-t border-line py-6 text-sm text-ink-2">

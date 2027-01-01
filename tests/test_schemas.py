@@ -162,3 +162,7 @@ def test_no_route_has_empty_response_schema():
     assert "MW" in hourly_props["forecast_delta_mw"]["description"]
     assert "Europe/Istanbul" in hourly_props["hour"]["description"]
     assert "TL/MWh" in schemas["RawDatasetResponse"]["description"]
+
+    # Verify 502 upstream error response is documented on both data routes
+    assert "502" in openapi["paths"]["/api/v1/prediction"]["get"]["responses"]
+    assert "502" in openapi["paths"]["/api/v1/raw-data/{dataset}"]["get"]["responses"]

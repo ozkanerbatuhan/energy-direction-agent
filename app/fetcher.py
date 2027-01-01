@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 
 import urllib3
 
-from app.auth import get_current_tgt
+from app.auth import get_current_tgt, renew_rejected_tgt
 from app.config import (
     EPIAS_BASE_URL,
     EPIAS_LOAD_ESTIMATION_PATH,
@@ -48,6 +48,19 @@ MAX_RETRIES = 3
 RETRY_BACKOFF = 2  # seconds
 RETRY_STATUSES = (408, 429, 500, 502, 503, 504)
 MAX_RETRY_WAIT = 30  # seconds, also caps a Retry-After header
+
+# How many data sets fetch_all_data requests at the same time. Enough to hide
+# most of the waiting, few enough not to flood EPİAŞ.
+MAX_CONCURRENT_REQUESTS = 4
+
+# One pool for the module, so requests reuse connections instead of paying
+# for a new TLS handshake each time. maxsize is per host: all requests go to
+# the same host, so it has to cover the concurrent ones.
+_http = urllib3.PoolManager(cert_reqs="CERT_REQUIRED", maxsize=MAX_CONCURRENT_REQUESTS)
+
+# Returned by _post_sync when EPİAŞ refuses the TGT (HTTP 401). Waiting does
+# not help; fetch_all_data logs in again and repeats the request.
+TGT_REJECTED = object()
 
 
 def _fetch_range(target_date: str = None) -> tuple[str, str]:
@@ -110,12 +123,12 @@ def _retry_wait(headers, attempt: int) -> float:
     return RETRY_BACKOFF * attempt
 
 
-def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
+def _post_sync(url: str, body: dict, tgt: str) -> dict | object | None:
     """
     Send a synchronous POST request to the EPİAŞ API with urllib3.
     Retries on connection errors and on retryable HTTP statuses (429, 5xx).
+    Returns TGT_REJECTED, without retrying, when EPİAŞ refuses the TGT.
     """
-    http = urllib3.PoolManager(cert_reqs="CERT_REQUIRED")
     headers = {
         "Content-Type": "application/json",
         "TGT": tgt,
@@ -123,7 +136,7 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
 
     for attempt in range(1, MAX_RETRIES + 1):
         try:
-            res = http.request(
+            res = _http.request(
                 method="POST",
                 url=url,
                 body=json.dumps(body),
@@ -133,6 +146,11 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
 
             if res.status in (200, 201):
                 return json.loads(res.data.decode("utf-8"))
+
+            if res.status == 401:
+                # Neither the ticket nor the response body goes into the log.
+                logger.warning("EPİAŞ refused the TGT (HTTP 401): %s", url)
+                return TGT_REJECTED
 
             # Log the error; retryable statuses are tried again below
             err_text = res.data.decode("utf-8", errors="replace")[:500]
@@ -160,7 +178,7 @@ def _post_sync(url: str, body: dict, tgt: str) -> dict | None:
     return None
 
 
-async def _post(url: str, body: dict, tgt: str) -> dict | None:
+async def _post(url: str, body: dict, tgt: str) -> dict | object | None:
     """Run the synchronous _post_sync without blocking the event loop."""
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, _post_sync, url, body, tgt)
@@ -193,81 +211,85 @@ async def fetch_all_data(target_date: str = None) -> dict:
 
     logger.info("Fetching data for %s", period)
 
-    # 1: load estimation plan
-    load_est = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_LOAD_ESTIMATION_PATH}",
-        date_body,
-        tgt,
-    )
-    logger.info("Load estimation plan: %s", "OK" if load_est else "FAILED")
+    requests = {
+        "load_estimation": (EPIAS_LOAD_ESTIMATION_PATH, date_body),
+        "realtime_consumption": (EPIAS_REALTIME_CONSUMPTION_PATH, date_body),
+        "realtime_generation": (EPIAS_REALTIME_GENERATION_PATH, date_body),
+        "dpp": (EPIAS_DPP_PATH, dpp_body),
+        "planned_outage": (EPIAS_PLANNED_OUTAGE_PATH, period_body),
+        "unplanned_outage": (EPIAS_UNPLANNED_OUTAGE_PATH, period_body),
+        "k_ptf": (EPIAS_KPTF_PATH, date_body),
+        "smf": (EPIAS_SMF_PATH, date_body),
+        "yat": (EPIAS_YAT_PATH, date_body),
+        "yal": (EPIAS_YAL_PATH, date_body),
+        "system_direction": (EPIAS_SYSTEM_DIRECTION_PATH, date_body),
+    }
 
-    # 2: realtime consumption
-    rt_consumption = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_REALTIME_CONSUMPTION_PATH}",
-        date_body,
-        tgt,
-    )
-    logger.info("Realtime consumption: %s", "OK" if rt_consumption else "FAILED")
+    semaphore = asyncio.Semaphore(MAX_CONCURRENT_REQUESTS)
 
-    # 3: realtime generation
-    rt_generation = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_REALTIME_GENERATION_PATH}",
-        date_body,
-        tgt,
-    )
-    logger.info("Realtime generation: %s", "OK" if rt_generation else "FAILED")
+    async def fetch_one(path, body, ticket):
+        async with semaphore:
+            return await _post(f"{EPIAS_BASE_URL}{path}", body, ticket)
 
-    # 4: day-ahead production plan (DPP)
-    dpp = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_DPP_PATH}",
-        dpp_body,
-        tgt,
-    )
-    logger.info("Production plan (DPP): %s", "OK" if dpp else "FAILED")
+    async def fetch_many(names, ticket):
+        # One failed request must not cancel the others: _post_sync already
+        # returns None on failure, and return_exceptions covers the rest.
+        results = await asyncio.gather(
+            *(fetch_one(*requests[name], ticket) for name in names),
+            return_exceptions=True,
+        )
+        return dict(zip(names, results))
 
-    # 5: outages (planned + unplanned)
-    planned_outage = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_PLANNED_OUTAGE_PATH}",
-        period_body,
-        tgt,
-    )
-    unplanned_outage = await _post(
-        f"{EPIAS_BASE_URL}{EPIAS_UNPLANNED_OUTAGE_PATH}",
-        period_body,
-        tgt,
-    )
-    logger.info(
-        "Outages: planned %s, unplanned %s",
-        "OK" if planned_outage else "FAILED",
-        "OK" if unplanned_outage else "FAILED",
-    )
+    data = await fetch_many(list(requests), tgt)
 
-    # 6: prices and balancing
-    k_ptf = await _post(f"{EPIAS_BASE_URL}{EPIAS_KPTF_PATH}", date_body, tgt)
-    smf = await _post(f"{EPIAS_BASE_URL}{EPIAS_SMF_PATH}", date_body, tgt)
-    yat = await _post(f"{EPIAS_BASE_URL}{EPIAS_YAT_PATH}", date_body, tgt)
-    yal = await _post(f"{EPIAS_BASE_URL}{EPIAS_YAL_PATH}", date_body, tgt)
-    sys_dir = await _post(f"{EPIAS_BASE_URL}{EPIAS_SYSTEM_DIRECTION_PATH}", date_body, tgt)
-    logger.info("Prices and balancing (PTF / SMF / YAT / YAL / direction) fetched.")
+    # EPİAŞ can refuse the TGT before the scheduler refreshes it. Log in once
+    # and repeat only the refused requests; if the login fails, don't repeat.
+    rejected = [name for name, result in data.items() if result is TGT_REJECTED]
+    if rejected:
+        new_tgt = await renew_rejected_tgt(tgt)
+        if new_tgt is None:
+            logger.error("EPİAŞ refused the TGT and logging in again failed.")
+        else:
+            logger.info("Logged in again; repeating %d refused request(s).", len(rejected))
+            data.update(await fetch_many(rejected, new_tgt))
+
+    for name in requests:
+        result = data[name]
+        if isinstance(result, Exception):
+            logger.warning("Fetching %s failed: %s", name, result)
+            result = None
+        elif result is TGT_REJECTED:
+            result = None
+        data[name] = result
+        logger.info("%s: %s", name, "OK" if result else "FAILED")
 
     now_str = datetime.now(tz=TZ_ISTANBUL).isoformat()
 
     return {
-        "load_estimation": load_est,
-        "realtime_consumption": rt_consumption,
-        "realtime_generation": rt_generation,
+        "load_estimation": data["load_estimation"],
+        "realtime_consumption": data["realtime_consumption"],
+        "realtime_generation": data["realtime_generation"],
         "outages": {
-            "planned": planned_outage,
-            "unplanned": unplanned_outage,
+            "planned": data["planned_outage"],
+            "unplanned": data["unplanned_outage"],
         },
-        "dpp": dpp,
+        "dpp": data["dpp"],
         "finance": {
-            "k_ptf": k_ptf,
-            "smf": smf,
-            "yat": yat,
-            "yal": yal,
-            "system_direction": sys_dir
+            "k_ptf": data["k_ptf"],
+            "smf": data["smf"],
+            "yat": data["yat"],
+            "yal": data["yal"],
+            "system_direction": data["system_direction"],
         },
         "fetched_at": now_str,
         "date_range": {"start": start_date, "end": end_date},
     }
+
+# Serialises EPİAŞ fetches: the startup/hourly cycle and past-day loads
+# share it, so a past-day request waits for an in-flight fetch (and its
+# first login) instead of starting a second one.
+fetch_lock = asyncio.Lock()
+
+
+
+

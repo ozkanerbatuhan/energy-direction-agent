@@ -1,16 +1,16 @@
 "use client";
 
 import { Bell, BellOff } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useState } from "react";
 import type { Outages } from "@/lib/api";
-import { useApi } from "@/lib/hooks";
+import type { ApiState } from "@/lib/hooks";
 import type { Format, Messages } from "@/lib/i18n";
 import {
   isOngoing,
-  LARGE_CUT,
   outageRows,
   reasonOf,
   selectOutages,
+  type OutageFilters,
   type OutageKind,
   type OutageOrder,
   type OutageRow,
@@ -18,15 +18,27 @@ import {
 import { Loading, Notice, Problem } from "./ui";
 
 const PAGE_SIZE = 25;
-const POLL_MS = 10 * 60_000;
 
-type Props = { date: string; now: number; isToday: boolean; m: Messages; f: Format };
+export type NotificationsState = {
+  on: boolean;
+  problem: "blocked" | "unsupported" | null;
+  onToggle: (rows: OutageRow[]) => void;
+};
 
-export default function OutagesView({ date, now, isToday, m, f }: Props) {
-  const state = useApi<Outages>(`/api/v1/raw-data/outages?date=${date}`, isToday ? POLL_MS : undefined);
-  const [kind, setKind] = useState<OutageKind | "all">("all");
-  const [province, setProvince] = useState("");
-  const [order, setOrder] = useState<OutageOrder>("subscribers");
+type Props = {
+  date: string;
+  now: number;
+  isToday: boolean;
+  state: ApiState<Outages>;
+  notifications: NotificationsState;
+  filters: OutageFilters;
+  onFiltersChange: (filters: OutageFilters) => void;
+  m: Messages;
+  f: Format;
+};
+
+export default function OutagesView({ date, now, isToday, state, notifications, filters, onFiltersChange, m, f }: Props) {
+  const { kind, province, order } = filters;
   const [page, setPage] = useState(0);
 
   const rows = state.data ? outageRows(state.data) : [];
@@ -60,22 +72,22 @@ export default function OutagesView({ date, now, isToday, m, f }: Props) {
         <Select
           label={m.outages.type}
           value={kind}
-          onChange={(v) => { setKind(v as OutageKind | "all"); setPage(0); }}
+          onChange={(v) => { onFiltersChange({ ...filters, kind: v as OutageKind | "all" }); setPage(0); }}
           options={[["all", m.outages.all], ["planned", m.outages.planned], ["unplanned", m.outages.unplanned]]}
         />
         <Select
           label={m.outages.province}
           value={province}
-          onChange={(v) => { setProvince(v); setPage(0); }}
-          options={[["", m.outages.allProvinces], ...provinces.map((p): [string, string] => [p, p])]}
+          onChange={(v) => { onFiltersChange({ ...filters, province: v }); setPage(0); }}
+          options={[["", m.outages.allProvinces], ...(province && !provinces.includes(province) ? [[province, province] as [string, string]] : []), ...provinces.map((p): [string, string] => [p, p])]}
         />
         <Select
           label={m.outages.sort}
           value={order}
-          onChange={(v) => { setOrder(v as OutageOrder); setPage(0); }}
+          onChange={(v) => { onFiltersChange({ ...filters, order: v as OutageOrder }); setPage(0); }}
           options={[["subscribers", m.outages.bySubscribers], ["load", m.outages.byLoad], ["start", m.outages.byStart]]}
         />
-        {isToday && <Notifications rows={rows} m={m} f={f} />}
+        {isToday && <Notifications rows={rows} notifications={notifications} m={m} />}
       </div>
 
       {selected.length === 0 ? (
@@ -161,42 +173,12 @@ function Select({ label, value, onChange, options }: SelectProps) {
   );
 }
 
-/** Notifications start only when the reader asks for them, and only for cuts that appear after that. */
-function Notifications({ rows, m, f }: { rows: OutageRow[]; m: Messages; f: Format }) {
-  const [on, setOn] = useState(false);
-  const [problem, setProblem] = useState<"blocked" | "unsupported" | null>(null);
-  const seen = useRef<Set<number>>(new Set());
-
-  useEffect(() => {
-    if (!on) return;
-    for (const row of rows) {
-      if (seen.current.has(row.id) || (row.effectedSubscribers ?? 0) < LARGE_CUT) continue;
-      seen.current.add(row.id);
-      new Notification(m.outages.notifyTitle(`${row.province} ${row.district}`), {
-        body: m.outages.notifyBody(f.integer(row.effectedSubscribers ?? 0), reasonOf(row)),
-        icon: "/icon.png",
-      });
-    }
-  }, [on, rows, m, f]);
-
-  async function toggle() {
-    if (on) return setOn(false);
-    if (!("Notification" in window)) return setProblem("unsupported");
-    if ((await Notification.requestPermission()) !== "granted") return setProblem("blocked");
-    try {
-      new Notification(m.title, { body: m.outages.notifyHelp, icon: "/icon.png" });
-    } catch {
-      // Android browsers have the class, but it throws when a page uses it without a service worker
-      return setProblem("unsupported");
-    }
-    setProblem(null);
-    seen.current = new Set(rows.map((r) => r.id));
-    setOn(true);
-  }
-
+/** The button only: the state lives in Dashboard, so it survives view and day changes. */
+function Notifications({ rows, notifications, m }: { rows: OutageRow[]; notifications: NotificationsState; m: Messages }) {
+  const { on, problem, onToggle } = notifications;
   return (
     <div className="flex flex-wrap items-center gap-3">
-      <button type="button" className="control" aria-pressed={on} onClick={toggle}>
+      <button type="button" className="control" aria-pressed={on} onClick={() => onToggle(rows)}>
         {on ? <BellOff className="size-4" aria-hidden="true" /> : <Bell className="size-4" aria-hidden="true" />}
         {on ? m.outages.notifyOff : m.outages.notifyOn}
       </button>

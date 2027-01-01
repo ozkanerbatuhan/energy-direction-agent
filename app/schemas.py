@@ -54,6 +54,21 @@ class HealthResponse(BaseModel):
         description="API version string.",
         examples=["1.0.0"],
     )
+    fetched_at: str | None = Field(
+        default=None,
+        description="ISO-8601 timestamp (Europe/Istanbul) of the latest stored fetch; null if none yet.",
+        examples=["2026-12-28T14:05:00+03:00"],
+    )
+    data_age_minutes: int | None = Field(
+        default=None,
+        description="Age of the latest stored data in whole minutes; null if no valid timestamp.",
+        examples=[5],
+    )
+    data_fresh: bool = Field(
+        default=False,
+        description="True when the stored data is within the configured freshness window.",
+        examples=[True],
+    )
 
 
 class ConfidenceBucket(BaseModel):

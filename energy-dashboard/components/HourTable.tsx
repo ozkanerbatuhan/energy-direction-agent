@@ -1,13 +1,14 @@
 "use client";
 
-import { Check, ChevronDown, X } from "lucide-react";
+import { Check, ChevronDown, Download, X } from "lucide-react";
 import { Fragment, useState } from "react";
-import { MODEL_INPUTS, type Hour } from "@/lib/forecast";
+import { missingInputsLabel, type Hour } from "@/lib/forecast";
 import type { Format, Messages } from "@/lib/i18n";
+import { buildDayCsv } from "@/lib/csv";
 import { hourLabel } from "@/lib/time";
 import { DirectionLabel } from "./ui";
 
-type Props = { hours: Hour[]; nowHour: number | null; m: Messages; f: Format };
+type Props = { hours: Hour[]; date: string; nowHour: number | null; m: Messages; f: Format; inputCount: number | null };
 
 function Result({ hour, m }: { hour: Hour; m: Messages }) {
   if (hour.actual === null) return <span className="text-ink-3">{m.table.pending}</span>;
@@ -20,7 +21,7 @@ function Result({ hour, m }: { hour: Hour; m: Messages }) {
   );
 }
 
-function Details({ hour, m, f }: { hour: Hour; m: Messages; f: Format }) {
+function Details({ hour, m, f, inputCount }: { hour: Hour; m: Messages; f: Format; inputCount: number | null }) {
   const { source } = hour;
   const why = source.reason_parts;
   const energy = (value: number | null) => (value === null ? m.table.unknown : `${f.signed(value)} MWh`);
@@ -32,7 +33,7 @@ function Details({ hour, m, f }: { hour: Hour; m: Messages; f: Format }) {
     [m.table.outages, f.load(source.outage_mw * 1000)],
   ];
   if (why.horizon_h) rows.push([m.table.horizon, m.table.hours(why.horizon_h)]);
-  if (why.missing_features) rows.push([m.table.missing, `${why.missing_features} / ${MODEL_INPUTS}`]);
+  if (why.missing_features) rows.push([m.table.missing, missingInputsLabel(why.missing_features, inputCount)]);
   return (
     <dl className="grid gap-x-8 gap-y-1 px-4 pt-1 pb-4 text-sm sm:grid-cols-2 sm:px-5">
       {rows.map(([name, value]) => (
@@ -45,13 +46,20 @@ function Details({ hour, m, f }: { hour: Hour; m: Messages; f: Format }) {
   );
 }
 
-export default function HourTable({ hours, nowHour, m, f }: Props) {
+export default function HourTable({ hours, date, nowHour, m, f, inputCount }: Props) {
+  const downloadCsv = () => {
+    const url = URL.createObjectURL(new Blob([buildDayCsv(hours)], { type: "text/csv;charset=utf-8" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `energy-direction-${date}.csv`;
+    link.click();
+     URL.revokeObjectURL(url); };
   const [open, setOpen] = useState<number | null>(null);
   return (
     <section className="panel overflow-hidden" aria-labelledby="hours-title">
-      <h2 id="hours-title" className="px-4 pt-4 pb-2 font-semibold sm:px-5">
+      <div className="flex items-center justify-between gap-4 px-4 pt-4 pb-2 sm:px-5"><h2 id="hours-title" className="font-semibold">
         {m.table.title}
-      </h2>
+      </h2><button type="button" onClick={downloadCsv} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1.5 text-sm text-ink-2 transition-colors hover:text-ink"><Download className="size-4" aria-hidden="true" /> {m.table.downloadCsv}</button></div>
       <table className="w-full text-sm">
         <thead className="border-b border-line text-left text-ink-2">
           <tr>
@@ -108,7 +116,7 @@ export default function HourTable({ hours, nowHour, m, f }: Props) {
                   </td>
                 </tr>
                 <tr id={`hour-${h.hour}`} hidden={!isOpen}>
-                  <td colSpan={6}>{isOpen && <Details hour={h} m={m} f={f} />}</td>
+                  <td colSpan={6}>{isOpen && <Details hour={h} m={m} f={f} inputCount={inputCount} />}</td>
                 </tr>
               </Fragment>
             );

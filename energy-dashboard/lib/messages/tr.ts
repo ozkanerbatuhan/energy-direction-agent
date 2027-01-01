@@ -89,7 +89,7 @@ export const tr: Messages = {
     notPublished: "henüz yayınlanmadı",
   },
 
-  table: {
+  table: { downloadCsv: "CSV indir",
     title: "Saat saat",
     hour: "Saat",
     forecast: "Tahmin",
