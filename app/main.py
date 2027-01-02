@@ -9,6 +9,7 @@ Endpoints:
 import asyncio
 import logging
 from contextlib import asynccontextmanager
+from typing import Any
 
 from fastapi import FastAPI, Response
 from fastapi.responses import JSONResponse
@@ -21,6 +22,13 @@ from app.history import FetchLimitReached, load_past_day
 from app.storage import is_day_complete, read_data
 from app.fetcher import TZ_ISTANBUL
 from app.engine import calculate_daily_forecast
+from app.schemas import (
+    ErrorResponse,
+    HealthResponse,
+    PredictionResponse,
+    RawDatasetResponse,
+    WaitingResponse,
+)
 from datetime import date as calendar_date, datetime
 
 # ──────────────────────────────────────────────
@@ -207,7 +215,22 @@ _RAW_DATASETS = (
 )
 
 
-@app.get("/api/v1/raw-data/{dataset}", tags=["Data"])
+@app.get(
+    "/api/v1/raw-data/{dataset}",
+    tags=["Data"],
+    response_model=RawDatasetResponse | list[Any] | WaitingResponse,
+    response_model_exclude_unset=True,
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid or future date parameter."},
+        404: {"model": ErrorResponse, "description": "Unknown dataset name."},
+        500: {"model": ErrorResponse, "description": "Internal error while reading data."},
+        502: {"model": ErrorResponse, "description": "Upstream EPİAŞ request failed."},
+        503: {
+            "model": ErrorResponse,
+            "description": "Hourly limit for requesting uncached past days was reached.",
+        },
+    },
+)
 async def get_raw_dataset(
     dataset: str,
     response: Response,
@@ -278,7 +301,21 @@ async def get_raw_dataset(
         )
 
 
-@app.get("/api/v1/prediction", tags=["Forecast"])
+@app.get(
+    "/api/v1/prediction",
+    tags=["Forecast"],
+    response_model=PredictionResponse | WaitingResponse,
+    response_model_exclude_unset=True,
+    responses={
+        400: {"model": ErrorResponse, "description": "Invalid or future date parameter."},
+        500: {"model": ErrorResponse, "description": "Internal error while reading forecast."},
+        502: {"model": ErrorResponse, "description": "Upstream EPİAŞ request failed."},
+        503: {
+            "model": ErrorResponse,
+            "description": "Hourly limit for requesting uncached past days was reached.",
+        },
+    },
+)
 async def get_prediction(
     response: Response,
     date: str | None = None,
@@ -334,7 +371,7 @@ async def get_prediction(
         )
 
 
-@app.get("/", tags=["Health"])
+@app.get("/", tags=["Health"], response_model=HealthResponse)
 async def health():
     """Report application health and stored data freshness."""
 
