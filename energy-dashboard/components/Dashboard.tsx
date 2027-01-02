@@ -15,6 +15,7 @@ import {
   type OutageRow,
 } from "@/lib/outages";
 import { useApi, useNow } from "@/lib/hooks";
+import { notifier, onNotificationTap } from "@/lib/notify";
 import { dateOf, validDate } from "@/lib/time";
 import { VIEWS, toView, type View } from "@/lib/views";
 import ForecastView from "./ForecastView";
@@ -81,6 +82,17 @@ export default function Dashboard({ initialLang, initialDate, initialView, initi
     return () => window.removeEventListener("popstate", onPopState);
   }, [today]);
 
+  useEffect(
+    () =>
+      onNotificationTap(() => {
+        // The notifications are about the cuts of today
+        setPickedDate(null);
+        setView("outages");
+        writeAddress(null, "outages", outageFilters);
+      }),
+    [outageFilters],
+  );
+
   const prediction = useApi<Prediction>(view === "forecast" ? `/api/v1/prediction?date=${date}` : null, pollMs);
 
   // Notifications live above the views: switching the view or passing midnight
@@ -88,6 +100,7 @@ export default function Dashboard({ initialLang, initialDate, initialView, initi
   const [notifyOn, setNotifyOn] = useState(false);
   const [notifyProblem, setNotifyProblem] = useState<"blocked" | "unsupported" | null>(null);
   const seenCuts = useRef<Set<string>>(new Set());
+  const notifierRef = useRef<ServiceWorkerRegistration | null>(null);
   const outagesDate = view === "outages" ? date : today;
   const outages = useApi<Outages>(
     view === "outages" || notifyOn ? `/api/v1/raw-data/outages?date=${outagesDate}` : null,
@@ -100,7 +113,7 @@ export default function Dashboard({ initialLang, initialDate, initialView, initi
     if (!notifyOn || !outages.data || outagesDate !== today) return;
     for (const row of newLargeCuts(outageRows(outages.data), seenCuts.current)) {
       seenCuts.current.add(cutKey(row));
-      new Notification(m.outages.notifyTitle(`${row.province} ${row.district}`), {
+      void notifierRef.current?.showNotification(m.outages.notifyTitle(`${row.province} ${row.district}`), {
         body: m.outages.notifyBody(f.integer(row.effectedSubscribers ?? 0), reasonOf(row)),
         icon: "/icon.png",
       });
@@ -111,10 +124,11 @@ export default function Dashboard({ initialLang, initialDate, initialView, initi
     if (notifyOn) return setNotifyOn(false);
     if (!("Notification" in window)) return setNotifyProblem("unsupported");
     if ((await Notification.requestPermission()) !== "granted") return setNotifyProblem("blocked");
+    notifierRef.current = await notifier();
     try {
-      new Notification(m.title, { body: m.outages.notifyHelp, icon: "/icon.png" });
+      if (!notifierRef.current) return setNotifyProblem("unsupported");
+      await notifierRef.current.showNotification(m.title, { body: m.outages.notifyHelp, icon: "/icon.png" });
     } catch {
-      // Android browsers have the class, but it throws when a page uses it without a service worker
       return setNotifyProblem("unsupported");
     }
     setNotifyProblem(null);
